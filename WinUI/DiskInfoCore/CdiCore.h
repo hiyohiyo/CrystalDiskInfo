@@ -91,6 +91,17 @@ namespace cdi
         bool smartEnglish = false;
     };
 
+    // An INI-backed switch from the MFC Function > Advanced Feature > USB/IEEE 1394 menu.
+    struct DetectionFlag
+    {
+        wchar_t const* label;
+        wchar_t const* section;
+        wchar_t const* key;
+        int fallback;
+    };
+
+    std::vector<DetectionFlag> const& UsbDetectionFlags();
+
     struct EngineOptions
     {
         bool useWmi = true;
@@ -134,6 +145,8 @@ namespace cdi
         bool PowerOnUnitPending() const;
         // CDiskInfoDlg::OnTimer(TIMER_SET_POWER_ON_UNIT). Slow; call off the UI thread.
         bool MeasurePowerOnUnit();
+        // CDiskInfoDlg::OnAtaPassThroughSmart; applies to the next Refresh or Init.
+        void SetAtaPassThroughSmart(bool on);
 
         int Count() const;
         DiskSummary Summary(int index, ViewOptions const& options, Language const& lang) const;

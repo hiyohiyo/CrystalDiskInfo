@@ -19,6 +19,9 @@ namespace winrt::DiskInfoWinUI::implementation
         void OnRescan(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnOptionChanged(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnSearchOptionChanged(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnAtaPassThroughChanged(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnCsmiChanged(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnRaidOptionChanged(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnThemeChanged(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnDiskManagement(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnDeviceManager(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -44,6 +47,9 @@ namespace winrt::DiskInfoWinUI::implementation
             int autoRefresh = 10;
             bool advancedDiskSearch = false;
             bool hideNoSmartDisk = true;
+            bool hideRaidVolume = true;
+            bool ataPassThroughSmart = true;
+            int csmiType = 1;
         };
 
         HWND WindowHandle() const;
@@ -52,6 +58,9 @@ namespace winrt::DiskInfoWinUI::implementation
         void BuildInfoFields();
         void InitLanguageMenu();
         void BuildAutoRefreshMenu();
+        void BuildUsbMenu();
+        void WriteUsbFlag(size_t index);
+        void SetUsbFlags(bool on);
         void ApplyLanguage();
         void ApplyTheme();
         void SyncMenus();
@@ -80,6 +89,9 @@ namespace winrt::DiskInfoWinUI::implementation
         InfoField m_firmware, m_serial, m_interface, m_transfer, m_driveLetter;
         InfoField m_field1, m_field2, m_field3, m_powerOnCount, m_powerOnHours;
         InfoField m_standard, m_features;
+        std::vector<Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem> m_usbItems;
+        Microsoft::UI::Xaml::Controls::MenuFlyoutItem m_usbEnableAll{ nullptr };
+        Microsoft::UI::Xaml::Controls::MenuFlyoutItem m_usbDisableAll{ nullptr };
         cdi::DiskDetails m_details;
         int m_selected = 0;
         bool m_busy = false;

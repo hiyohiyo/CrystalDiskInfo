@@ -543,6 +543,34 @@ namespace cdi
         return result;
     }
 
+    // Same order, INI keys and defaults as the MFC menu and Engine::Init.
+    std::vector<DetectionFlag> const& UsbDetectionFlags()
+    {
+        static std::vector<DetectionFlag> const flags{
+            { L"SCSI_ATA_TRANSLATION (SAT)", L"USB", L"SAT", 1 },
+            { L"I-O DATA", L"USB", L"IODATA", 1 },
+            { L"Sunplus", L"USB", L"Sunplus", 1 },
+            { L"Logitec", L"USB", L"Logitec", 1 },
+            { L"Prolific", L"USB", L"Prolific", 1 },
+            { L"JMicron", L"USB", L"JMicron", 1 },
+            { L"Cypress", L"USB", L"Cypress", 1 },
+            { L"ASMedia ASM1352R", L"USB", L"ASM1352R", 0 },
+            { L"Realtek RTL9220DP", L"USB", L"RTL9220DP", 0 },
+#ifdef JMICRON_USB_RAID_SUPPORT
+            { L"JMicron JMS56X", L"Setting", L"JMS56X", 0 },
+            { L"JMicron JMB39X", L"Setting", L"JMB39X", 0 },
+            { L"JMicron JMS586 (Model 20bytes/Beta)", L"Setting", L"JMS586_20", 0 },
+            { L"JMicron JMS586 (Model 40bytes/NewFW/Beta)", L"Setting", L"JMS586_40", 0 },
+            { L"JMicron JMS59X", L"Setting", L"JMS59X", 0 },
+#endif
+            { L"USB Memory (SAT)", L"USB", L"UsbMemory", 0 },
+            { L"SCSI_NVME_TRANSLATION (JMicron)", L"USB", L"NVMeJMicron", 1 },
+            { L"SCSI_NVME_TRANSLATION (ASMedia/Phison)", L"USB", L"NVMeASMedia", 1 },
+            { L"SCSI_NVME_TRANSLATION (Realtek)", L"USB", L"NVMeRealtek", 1 },
+        };
+        return flags;
+    }
+
     struct Engine::Impl
     {
         CAtaSmart ata;
@@ -678,6 +706,12 @@ namespace cdi
             }
         }
         return changes;
+    }
+
+    void Engine::SetAtaPassThroughSmart(bool on)
+    {
+        std::lock_guard lock(m->mutex);
+        m->ata.SetAtaPassThroughSmart(on);
     }
 
     int Engine::Count() const

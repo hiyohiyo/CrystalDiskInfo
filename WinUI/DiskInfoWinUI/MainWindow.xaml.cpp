@@ -122,6 +122,7 @@ namespace winrt::DiskInfoWinUI::implementation
         BuildInfoFields();
         InitLanguageMenu();
         BuildAutoRefreshMenu();
+        BuildUsbMenu();
         ApplyLanguage();
         ApplyTheme();
         SyncMenus();
@@ -179,6 +180,13 @@ namespace winrt::DiskInfoWinUI::implementation
         m_settings.autoRefresh = GetPrivateProfileIntW(L"Setting", L"AutoRefresh", 10, m_ini.c_str());
         m_settings.advancedDiskSearch = ReadBool(L"AdvancedDiskSearch", false, m_ini);
         m_settings.hideNoSmartDisk = ReadBool(L"HideNoSmartDisk", true, m_ini);
+        m_settings.hideRaidVolume = ReadBool(L"HideRAIDVolume", true, m_ini);
+        m_settings.ataPassThroughSmart = ReadBool(L"AtaPassThroughSmart", true, m_ini);
+        if (GetPrivateProfileIntW(L"Workaround", L"ExecFailed", 0, m_ini.c_str()))
+        {
+            m_settings.ataPassThroughSmart = false;
+        }
+        m_settings.csmiType = GetPrivateProfileIntW(L"Setting", L"CsmiType", 1, m_ini.c_str());
         if (m_settings.theme < 0 || m_settings.theme > 2)
         {
             m_settings.theme = 0;
@@ -213,6 +221,9 @@ namespace winrt::DiskInfoWinUI::implementation
         WriteInt(L"AutoRefresh", m_settings.autoRefresh, m_ini);
         WriteInt(L"AdvancedDiskSearch", m_settings.advancedDiskSearch, m_ini);
         WriteInt(L"HideNoSmartDisk", m_settings.hideNoSmartDisk, m_ini);
+        WriteInt(L"HideRAIDVolume", m_settings.hideRaidVolume, m_ini);
+        WriteInt(L"AtaPassThroughSmart", m_settings.ataPassThroughSmart, m_ini);
+        WriteInt(L"CsmiType", m_settings.csmiType, m_ini);
     }
 
     void MainWindow::BuildInfoFields()
@@ -304,8 +315,53 @@ namespace winrt::DiskInfoWinUI::implementation
         }
     }
 
+    void MainWindow::BuildUsbMenu()
+    {
+        UsbMenu().Items().Clear();
+        m_usbItems.clear();
+        auto const& flags = cdi::UsbDetectionFlags();
+        for (size_t i = 0; i < flags.size(); i++)
+        {
+            ToggleMenuFlyoutItem item;
+            item.Text(hstring(flags[i].label));
+            item.IsChecked(GetPrivateProfileIntW(flags[i].section, flags[i].key, flags[i].fallback, m_ini.c_str()) != 0);
+            item.Click([this, i](auto&&, auto&&) { WriteUsbFlag(i); });
+            UsbMenu().Items().Append(item);
+            m_usbItems.push_back(item);
+        }
+        UsbMenu().Items().Append(MenuFlyoutSeparator());
+        m_usbEnableAll = MenuFlyoutItem();
+        m_usbEnableAll.Click([this](auto&&, auto&&) { SetUsbFlags(true); });
+        UsbMenu().Items().Append(m_usbEnableAll);
+        m_usbDisableAll = MenuFlyoutItem();
+        m_usbDisableAll.Click([this](auto&&, auto&&) { SetUsbFlags(false); });
+        UsbMenu().Items().Append(m_usbDisableAll);
+    }
+
+    // CDiskInfoDlg::OnUsbSat() etc.: the flags take effect on the next Rescan.
+    void MainWindow::WriteUsbFlag(size_t index)
+    {
+        SaveSettings();
+        auto const& flag = cdi::UsbDetectionFlags()[index];
+        WritePrivateProfileStringW(flag.section, flag.key, m_usbItems[index].IsChecked() ? L"1" : L"0", m_ini.c_str());
+    }
+
+    void MainWindow::SetUsbFlags(bool on)
+    {
+        for (size_t i = 0; i < m_usbItems.size(); i++)
+        {
+            m_usbItems[i].IsChecked(on);
+            WriteUsbFlag(i);
+        }
+    }
+
     void MainWindow::ApplyLanguage()
     {
+        auto tray = [this](wchar_t const* key, wchar_t const* fallback)
+        {
+            std::wstring text = StripAccel(m_lang.Get(L"TrayMenu", key));
+            return hstring(text.empty() ? fallback : text);
+        };
         FileMenu().Title(hstring(Menu(L"FILE", L"File")));
         SaveTextItem().Text(hstring(Menu(L"SAVE_TEXT", L"Save (text)")));
         ExitItem().Text(hstring(Menu(L"EXIT", L"Exit")));
@@ -322,6 +378,13 @@ namespace winrt::DiskInfoWinUI::implementation
         AdvancedMenu().Text(hstring(Menu(L"ADVANCED_FEATURE", L"Advanced Feature")));
         AdvancedSearchItem().Text(hstring(Menu(L"ADVANCED_DISK_SEARCH", L"Advanced Disk Search")));
         HideNoSmartItem().Text(hstring(Menu(L"HIDE_NO_SMART_DISK", L"Hide No S.M.A.R.T. Disk")));
+        HideRaidVolumeItem().Text(hstring(Menu(L"HIDE_RAID_VOLUME", L"Hide RAID Volume")));
+        CsmiAutoItem().Text(hstring(Menu(L"ENABLE_AUTO", L"Enable (Auto Detection, default)")));
+        CsmiRaidItem().Text(hstring(Menu(L"ENABLE_RAID", L"Enable (Access RAID Disks only)")));
+        CsmiAllItem().Text(hstring(Menu(L"ENABLE_ALL", L"Enable (Access All Disks)")));
+        CsmiDisableItem().Text(hstring(Menu(L"DISABLE", L"Disable")));
+        m_usbEnableAll.Text(tray(L"ENABLE_ALL", L"Enable All"));
+        m_usbDisableAll.Text(tray(L"DISABLE_ALL", L"Disable All"));
         SmartEnglishItem().Text(hstring(Menu(L"SMART_IN_ENGLISH", L"S.M.A.R.T. in English")));
         RawValuesMenu().Text(hstring(StripAccel(m_lang.Get(L"Dialog", L"LIST_RAW_VALUES"))));
         DiskManagementItem().Text(hstring(Menu(L"OPEN_DISK_MANAGEMENT", L"Open Disk Management")));
@@ -376,6 +439,15 @@ namespace winrt::DiskInfoWinUI::implementation
         FahrenheitItem().IsChecked(m_settings.fahrenheit);
         AdvancedSearchItem().IsChecked(m_settings.advancedDiskSearch);
         HideNoSmartItem().IsChecked(m_settings.hideNoSmartDisk);
+        HideRaidVolumeItem().IsChecked(m_settings.hideRaidVolume);
+        AtaPassThroughItem().IsChecked(m_settings.ataPassThroughSmart);
+        CsmiDisableItem().IsChecked(m_settings.csmiType == 0);
+        CsmiAutoItem().IsChecked(m_settings.csmiType < 0 || m_settings.csmiType == 1 || m_settings.csmiType > 3);
+        CsmiRaidItem().IsChecked(m_settings.csmiType == 2);
+        CsmiAllItem().IsChecked(m_settings.csmiType == 3);
+        AmdRc2Item().IsChecked(ReadBool(L"AMD_RC2", true, m_ini));
+        MegaRaidItem().IsChecked(ReadBool(L"MegaRAID", true, m_ini));
+        IntelVrocItem().IsChecked(ReadBool(L"IntelVROC", true, m_ini));
         SmartEnglishItem().IsChecked(m_settings.smartEnglish);
         Raw16Item().IsChecked(m_settings.rawValues == 0);
         Raw10Item().IsChecked(m_settings.rawValues == 1);
@@ -414,6 +486,9 @@ namespace winrt::DiskInfoWinUI::implementation
         RescanItem().IsEnabled(!busy);
         AdvancedSearchItem().IsEnabled(!busy);
         HideNoSmartItem().IsEnabled(!busy);
+        HideRaidVolumeItem().IsEnabled(!busy);
+        CsmiMenu().IsEnabled(!busy);
+        AtaPassThroughItem().IsEnabled(!busy);
     }
 
     winrt::fire_and_forget MainWindow::Rescan()
@@ -428,6 +503,8 @@ namespace winrt::DiskInfoWinUI::implementation
         cdi::EngineOptions options;
         options.advancedDiskSearch = m_settings.advancedDiskSearch;
         options.hideNoSmartDisk = m_settings.hideNoSmartDisk;
+        options.hideRaidVolume = m_settings.hideRaidVolume;
+        options.ataPassThroughSmart = m_settings.ataPassThroughSmart;
         auto engine = m_engine;
         auto ini = m_ini;
         co_await winrt::resume_background();
@@ -526,6 +603,13 @@ namespace winrt::DiskInfoWinUI::implementation
             item.Click([this, i](auto&&, auto&&) { SelectDisk(i); });
             DiskMenu().Items().Append(item);
         }
+        if (count == 0)
+        {
+            MenuFlyoutItem none;
+            none.Text(hstring(m_lang.Get(L"Message", L"DISK_NOT_FOUND")));
+            none.IsEnabled(false);
+            DiskMenu().Items().Append(none);
+        }
     }
 
     void MainWindow::SelectDisk(int index)
@@ -540,7 +624,10 @@ namespace winrt::DiskInfoWinUI::implementation
         i = 0;
         for (auto const& item : DiskMenu().Items())
         {
-            item.as<RadioMenuFlyoutItem>().IsChecked(static_cast<int>(i) == index);
+            if (auto radio = item.try_as<RadioMenuFlyoutItem>())
+            {
+                radio.IsChecked(static_cast<int>(i) == index);
+            }
             i++;
         }
         UpdateDetails();
@@ -777,8 +864,33 @@ namespace winrt::DiskInfoWinUI::implementation
     {
         m_settings.advancedDiskSearch = AdvancedSearchItem().IsChecked();
         m_settings.hideNoSmartDisk = HideNoSmartItem().IsChecked();
+        m_settings.hideRaidVolume = HideRaidVolumeItem().IsChecked();
         SaveSettings();
         Rescan();
+    }
+
+    void MainWindow::OnAtaPassThroughChanged(IInspectable const&, RoutedEventArgs const&)
+    {
+        m_settings.ataPassThroughSmart = AtaPassThroughItem().IsChecked();
+        m_engine->SetAtaPassThroughSmart(m_settings.ataPassThroughSmart);
+        SaveSettings();
+    }
+
+    // CDiskInfoDlg::CheckRadioCsmiType
+    void MainWindow::OnCsmiChanged(IInspectable const&, RoutedEventArgs const&)
+    {
+        m_settings.csmiType = CsmiDisableItem().IsChecked() ? 0 : CsmiRaidItem().IsChecked() ? 2 : CsmiAllItem().IsChecked() ? 3 : 1;
+        SaveSettings();
+        Rescan();
+    }
+
+    // CDiskInfoDlg::OnAMD_RC2 / OnMegaRAID / OnIntelVROC: applied on the next Rescan.
+    void MainWindow::OnRaidOptionChanged(IInspectable const&, RoutedEventArgs const&)
+    {
+        SaveSettings();
+        WriteInt(L"AMD_RC2", AmdRc2Item().IsChecked(), m_ini);
+        WriteInt(L"MegaRAID", MegaRaidItem().IsChecked(), m_ini);
+        WriteInt(L"IntelVROC", IntelVrocItem().IsChecked(), m_ini);
     }
 
     void MainWindow::OnThemeChanged(IInspectable const&, RoutedEventArgs const&)

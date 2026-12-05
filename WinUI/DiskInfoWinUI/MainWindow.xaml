@@ -44,7 +44,21 @@
                 </MenuFlyoutSubItem>
                 <MenuFlyoutSubItem x:Name="AdvancedMenu" Text="Advanced Feature">
                     <ToggleMenuFlyoutItem x:Name="AdvancedSearchItem" Text="Advanced Disk Search" Click="OnSearchOptionChanged" />
+                    <ToggleMenuFlyoutItem x:Name="AtaPassThroughItem" Text="ATA_PASS_THROUGH" Click="OnAtaPassThroughChanged" />
+                    <MenuFlyoutSubItem x:Name="UsbMenu" Text="USB/IEEE 1394" />
+                    <MenuFlyoutSubItem x:Name="CsmiMenu" Text="Intel/AMD RAID (CSMI)">
+                        <RadioMenuFlyoutItem x:Name="CsmiAutoItem" GroupName="Csmi" Text="Enable (Auto Detection, default)" Click="OnCsmiChanged" />
+                        <RadioMenuFlyoutItem x:Name="CsmiRaidItem" GroupName="Csmi" Text="Enable (Access RAID Disks only)" Click="OnCsmiChanged" />
+                        <RadioMenuFlyoutItem x:Name="CsmiAllItem" GroupName="Csmi" Text="Enable (Access All Disks)" Click="OnCsmiChanged" />
+                        <RadioMenuFlyoutItem x:Name="CsmiDisableItem" GroupName="Csmi" Text="Disable" Click="OnCsmiChanged" />
+                    </MenuFlyoutSubItem>
+                    <ToggleMenuFlyoutItem x:Name="AmdRc2Item" Text="AMD RAIDXpert2 (AMD_RC2t7)" Click="OnRaidOptionChanged" />
+                    <ToggleMenuFlyoutItem x:Name="MegaRaidItem" Text="MegaRAID" Click="OnRaidOptionChanged" />
+                    <ToggleMenuFlyoutItem x:Name="IntelVrocItem" Text="Intel VROC" Click="OnRaidOptionChanged" />
+                    <MenuFlyoutSeparator />
                     <ToggleMenuFlyoutItem x:Name="HideNoSmartItem" Text="Hide No S.M.A.R.T. Disk" Click="OnSearchOptionChanged" />
+                    <ToggleMenuFlyoutItem x:Name="HideRaidVolumeItem" Text="Hide RAID Volume" Click="OnSearchOptionChanged" />
+                    <MenuFlyoutSeparator />
                     <ToggleMenuFlyoutItem x:Name="SmartEnglishItem" Text="S.M.A.R.T. in English" Click="OnOptionChanged" />
                     <MenuFlyoutSubItem x:Name="RawValuesMenu" Text="Raw Values">
                         <RadioMenuFlyoutItem x:Name="Raw16Item" GroupName="RawValues" Text="16 [HEX]" Click="OnOptionChanged" />
