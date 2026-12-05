@@ -191,6 +191,13 @@
     <CdiResourceDir Condition="'$(CdiResourceDir)'==''">$(MSBuildThisFileDirectory)..\..\CdiResource\</CdiResourceDir>
   </PropertyGroup>
   <!-- Language files and vendor DLLs ship with the CrystalDiskInfo release (CdiResource), not in this repository. -->
+  <!-- The repository ships the language files; a CdiResource folder overrides them. -->
+  <Target Name="CopyRepoLanguage" AfterTargets="Build" BeforeTargets="CopyCdiResource">
+    <ItemGroup>
+      <CdiRepoLanguageFiles Include="$(MSBuildThisFileDirectory)..\..\Language\*.lang" />
+    </ItemGroup>
+    <Copy SourceFiles="@(CdiRepoLanguageFiles)" DestinationFolder="$(OutDir)CdiResource\language" SkipUnchangedFiles="true" />
+  </Target>
   <Target Name="CopyCdiResource" AfterTargets="Build" Condition="Exists('$(CdiResourceDir)')">
     <ItemGroup>
       <CdiLanguageFiles Include="$(CdiResourceDir)language\**\*" />
