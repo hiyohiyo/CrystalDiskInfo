@@ -508,32 +508,33 @@ namespace cdi
         (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
         auto& ata = m->ata;
-        auto off = [&ini](wchar_t const* section, wchar_t const* key, int defaultValue)
+        // The MFC dialog reads the inverted value and then toggles it in OnUsbSat() etc.
+        auto on = [&ini](wchar_t const* section, wchar_t const* key, int defaultValue)
         {
-            return !GetPrivateProfileIntW(section, key, defaultValue, ini.c_str());
+            return GetPrivateProfileIntW(section, key, defaultValue, ini.c_str()) != 0;
         };
-        ata.FlagUsbSat = off(L"USB", L"SAT", 1);
-        ata.FlagUsbIodata = off(L"USB", L"IODATA", 1);
-        ata.FlagUsbSunplus = off(L"USB", L"Sunplus", 1);
-        ata.FlagUsbLogitec = off(L"USB", L"Logitec", 1);
-        ata.FlagUsbProlific = off(L"USB", L"Prolific", 1);
-        ata.FlagUsbJmicron = off(L"USB", L"JMicron", 1);
-        ata.FlagUsbCypress = off(L"USB", L"Cypress", 1);
-        ata.FlagUsbASM1352R = off(L"USB", L"ASM1352R", 0);
-        ata.FlagUsbRealtek9220DP = off(L"USB", L"RTL9220DP", 0);
-        ata.FlagUsbMemory = off(L"USB", L"UsbMemory", 0);
-        ata.FlagUsbNVMeJMicron = off(L"USB", L"NVMeJMicron", 1);
-        ata.FlagUsbNVMeASMedia = off(L"USB", L"NVMeASMedia", 1);
-        ata.FlagUsbNVMeRealtek = off(L"USB", L"NVMeRealtek", 1);
-        ata.FlagAMD_RC2 = off(L"Setting", L"AMD_RC2", 1);
-        ata.FlagMegaRAID = off(L"Setting", L"MegaRAID", 1);
-        ata.FlagIntelVROC = off(L"Setting", L"IntelVROC", 1);
+        ata.FlagUsbSat = on(L"USB", L"SAT", 1);
+        ata.FlagUsbIodata = on(L"USB", L"IODATA", 1);
+        ata.FlagUsbSunplus = on(L"USB", L"Sunplus", 1);
+        ata.FlagUsbLogitec = on(L"USB", L"Logitec", 1);
+        ata.FlagUsbProlific = on(L"USB", L"Prolific", 1);
+        ata.FlagUsbJmicron = on(L"USB", L"JMicron", 1);
+        ata.FlagUsbCypress = on(L"USB", L"Cypress", 1);
+        ata.FlagUsbASM1352R = on(L"USB", L"ASM1352R", 0);
+        ata.FlagUsbRealtek9220DP = on(L"USB", L"RTL9220DP", 0);
+        ata.FlagUsbMemory = on(L"USB", L"UsbMemory", 0);
+        ata.FlagUsbNVMeJMicron = on(L"USB", L"NVMeJMicron", 1);
+        ata.FlagUsbNVMeASMedia = on(L"USB", L"NVMeASMedia", 1);
+        ata.FlagUsbNVMeRealtek = on(L"USB", L"NVMeRealtek", 1);
+        ata.FlagAMD_RC2 = on(L"Setting", L"AMD_RC2", 1);
+        ata.FlagMegaRAID = on(L"Setting", L"MegaRAID", 1);
+        ata.FlagIntelVROC = on(L"Setting", L"IntelVROC", 1);
 #ifdef JMICRON_USB_RAID_SUPPORT
-        ata.FlagUsbJMS56X = off(L"Setting", L"JMS56X", 0);
-        ata.FlagUsbJMB39X = off(L"Setting", L"JMB39X", 0);
-        ata.FlagUsbJMS586_20 = off(L"Setting", L"JMS586_20", 0);
-        ata.FlagUsbJMS586_40 = off(L"Setting", L"JMS586_40", 0);
-        ata.FlagUsbJMS59X = off(L"Setting", L"JMS59X", 0);
+        ata.FlagUsbJMS56X = on(L"Setting", L"JMS56X", 0);
+        ata.FlagUsbJMB39X = on(L"Setting", L"JMB39X", 0);
+        ata.FlagUsbJMS586_20 = on(L"Setting", L"JMS586_20", 0);
+        ata.FlagUsbJMS586_40 = on(L"Setting", L"JMS586_40", 0);
+        ata.FlagUsbJMS59X = on(L"Setting", L"JMS59X", 0);
 #endif
         ata.CsmiType = GetPrivateProfileIntW(L"Setting", L"CsmiType", A::CSMI_TYPE_ENABLE_AUTO, ini.c_str());
         ata.SetAtaPassThroughSmart(o.ataPassThroughSmart);
