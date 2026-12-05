@@ -440,6 +440,61 @@ namespace cdi
         }
     }
 
+    namespace
+    {
+        // Same layout as CDiskInfoDlg::SaveText with DumpIdentifyDevice/DumpSmartReadData/DumpSmartReadThreshold on (the defaults).
+        std::wstring Dump(Info const& v, bool hideSerialNumber)
+        {
+            bool nvme = v.DiskVendorId == A::SSD_VENDOR_NVME;
+            WORD data[256]{};
+            std::wstring text;
+
+            memcpy(data, &v.IdentifyDevice, 512);
+            if (hideSerialNumber)
+            {
+                for (int j = nvme ? 2 : 10; j <= (nvme ? 11 : 19); j++)
+                {
+                    data[j] = 0xFFFF;
+                }
+            }
+            text += L"-- IDENTIFY_DEVICE ---------------------------------------------------------\r\n";
+            text += L"        0    1    2    3    4    5    6    7    8    9\r\n";
+            for (int k = 0; k < 25; k++)
+            {
+                text += Fmt(L"%03d:", k * 10);
+                for (int j = 0; j < 10; j++)
+                {
+                    text += Fmt(L" %04X", data[10 * k + j]);
+                }
+                text += L"\r\n";
+            }
+            text += Fmt(L"%03d: %04X %04X %04X %04X %04X %04X\r\n\r\n", 250, data[250], data[251], data[252], data[253], data[254], data[255]);
+
+            auto bytes = [&text](wchar_t const* title, BYTE const* block)
+            {
+                text += title;
+                text += L"     +0 +1 +2 +3 +4 +5 +6 +7 +8 +9 +A +B +C +D +E +F\r\n";
+                for (int k = 0; k < 32; k++)
+                {
+                    text += Fmt(L"%03X:", k * 16);
+                    for (int j = 0; j < 16; j++)
+                    {
+                        text += Fmt(L" %02X", block[16 * k + j]);
+                    }
+                    text += L"\r\n";
+                }
+                text += L"\r\n";
+            };
+            bytes(nvme ? L"-- SMART_NVME --------------------------------------------------------------\r\n"
+                       : L"-- SMART_READ_DATA ---------------------------------------------------------\r\n", v.SmartReadData);
+            if (!nvme)
+            {
+                bytes(L"-- SMART_READ_THRESHOLD ----------------------------------------------------\r\n", v.SmartReadThreshold);
+            }
+            return text;
+        }
+    }
+
     void Language::Load(std::wstring const& dir, std::wstring const& name)
     {
         m_defaultPath = dir + L"English.lang";
@@ -906,6 +961,8 @@ namespace cdi
                 }
             }
             text += L"\r\n";
+            std::lock_guard lock(m->mutex);
+            text += Dump(m->ata.vars[i], o.hideSerialNumber);
         }
         return text;
     }
