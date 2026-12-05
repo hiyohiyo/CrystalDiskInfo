@@ -547,6 +547,8 @@ namespace cdi
     {
         CAtaSmart ata;
         mutable std::mutex mutex;
+        std::wstring ini;
+        bool powerOnUnitPending = false;
     };
 
     Engine::Engine() : m(std::make_unique<Impl>())
@@ -563,6 +565,8 @@ namespace cdi
         (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
         auto& ata = m->ata;
+        m->ini = ini;
+        m->powerOnUnitPending = false;
         // The MFC dialog reads the inverted value and then toggles it in OnUsbSat() etc.
         auto on = [&ini](wchar_t const* section, wchar_t const* key, int defaultValue)
         {
@@ -603,7 +607,7 @@ namespace cdi
         {
             auto& v = ata.vars[i];
             LPCWSTR key = v.ModelSerial;
-            int unitType = GetPrivateProfileIntW(L"PowerOnUnit", key, -1, ini.c_str());
+            int unitType = GetPrivateProfileIntFx(L"PowerOnUnit", key, -1, ini.c_str());
             if (unitType >= 0)
             {
                 if (v.DetectedTimeUnitType == A::POWER_ON_MILLI_SECONDS)
@@ -617,6 +621,10 @@ namespace cdi
                 v.MeasuredTimeUnitType = unitType;
                 v.MeasuredPowerOnHours = ata.GetPowerOnHoursEx(i, unitType);
             }
+            else if (v.PowerOnRawValue > 0)
+            {
+                m->powerOnUnitPending = true;
+            }
             v.AlarmTemperature = GetPrivateProfileIntW(L"AlarmTemperature", key, v.IsSsd ? 60 : 50, ini.c_str());
             v.AlarmHealthStatus = GetPrivateProfileIntW(L"AlarmHealthStatus", key, 1, ini.c_str());
             v.Threshold05 = static_cast<WORD>(GetPrivateProfileIntW(L"ThreasholdOfCaution05", key, 1, ini.c_str()));
@@ -625,6 +633,34 @@ namespace cdi
             v.ThresholdFF = static_cast<WORD>(GetPrivateProfileIntW(L"ThreasholdOfCautionFF", key, 10, ini.c_str()));
             v.DiskStatus = ata.CheckDiskStatus(i);
         }
+    }
+
+    bool Engine::PowerOnUnitPending() const
+    {
+        std::lock_guard lock(m->mutex);
+        return m->powerOnUnitPending;
+    }
+
+    bool Engine::MeasurePowerOnUnit()
+    {
+        std::lock_guard lock(m->mutex);
+        if (!m->powerOnUnitPending)
+        {
+            return false;
+        }
+        m->powerOnUnitPending = false;
+        auto& ata = m->ata;
+        if (!ata.MeasuredTimeUnit())
+        {
+            return false;
+        }
+        for (int i = 0; i < ata.vars.GetCount(); i++)
+        {
+            auto& v = ata.vars[i];
+            v.MeasuredPowerOnHours = ata.GetPowerOnHoursEx(i, v.MeasuredTimeUnitType);
+            WritePrivateProfileStringFx(L"PowerOnUnit", v.ModelSerial, std::to_wstring(v.MeasuredTimeUnitType).c_str(), m->ini.c_str());
+        }
+        return true;
     }
 
     // CDiskInfoDlg::Refresh

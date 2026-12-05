@@ -136,6 +136,17 @@ namespace winrt::DiskInfoWinUI::implementation
         });
         RestartTimer();
 
+        m_unitTimer = m_dispatcher.CreateTimer();
+        m_unitTimer.IsRepeating(false);
+        m_unitTimer.Interval(std::chrono::milliseconds(130000));
+        m_unitTimer.Tick([weak = get_weak()](auto&&, auto&&)
+        {
+            if (auto self = weak.get())
+            {
+                self->MeasurePowerOnUnit();
+            }
+        });
+
         Closed([this](auto&&, auto&&)
         {
             if (m_timer)
@@ -413,6 +424,7 @@ namespace winrt::DiskInfoWinUI::implementation
         }
         auto strong = get_strong();
         SetBusy(true, m_lang.Get(L"Message", L"DETECT_DISK"));
+        m_unitTimer.Stop();
         cdi::EngineOptions options;
         options.advancedDiskSearch = m_settings.advancedDiskSearch;
         options.hideNoSmartDisk = m_settings.hideNoSmartDisk;
@@ -422,6 +434,10 @@ namespace winrt::DiskInfoWinUI::implementation
         engine->Init(options, ini);
         co_await wil::resume_foreground(m_dispatcher);
         SetBusy(false, L"");
+        if (engine->PowerOnUnitPending())
+        {
+            m_unitTimer.Start();
+        }
         if (m_selected >= engine->Count())
         {
             m_selected = 0;
@@ -445,6 +461,20 @@ namespace winrt::DiskInfoWinUI::implementation
         SetBusy(false, L"");
         UpdateDiskList();
         UpdateDetails();
+    }
+
+    winrt::fire_and_forget MainWindow::MeasurePowerOnUnit()
+    {
+        auto strong = get_strong();
+        auto engine = m_engine;
+        co_await winrt::resume_background();
+        bool measured = engine->MeasurePowerOnUnit();
+        co_await wil::resume_foreground(m_dispatcher);
+        if (measured)
+        {
+            UpdateDiskList();
+            UpdateDetails();
+        }
     }
 
     void MainWindow::UpdateDiskList()

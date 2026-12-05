@@ -58,6 +58,7 @@ namespace winrt::DiskInfoWinUI::implementation
         void RestartTimer();
         winrt::fire_and_forget Rescan();
         winrt::fire_and_forget Refresh();
+        winrt::fire_and_forget MeasurePowerOnUnit();
         void UpdateDiskList();
         void UpdateDetails();
         void SelectDisk(int index);
@@ -75,6 +76,7 @@ namespace winrt::DiskInfoWinUI::implementation
         std::wstring m_langDir;
         Microsoft::UI::Dispatching::DispatcherQueue m_dispatcher{ nullptr };
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_timer{ nullptr };
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_unitTimer{ nullptr };
         InfoField m_firmware, m_serial, m_interface, m_transfer, m_driveLetter;
         InfoField m_field1, m_field2, m_field3, m_powerOnCount, m_powerOnHours;
         InfoField m_standard, m_features;

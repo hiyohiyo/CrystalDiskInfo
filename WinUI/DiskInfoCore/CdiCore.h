@@ -130,6 +130,10 @@ namespace cdi
         void Init(EngineOptions const& options, std::wstring const& ini);
         // Re-reads S.M.A.R.T. for every disk. Slow; call off the UI thread.
         std::vector<Change> Refresh();
+        // True when a disk's power-on counter unit is unknown; call MeasurePowerOnUnit about 130 s after Init.
+        bool PowerOnUnitPending() const;
+        // CDiskInfoDlg::OnTimer(TIMER_SET_POWER_ON_UNIT). Slow; call off the UI thread.
+        bool MeasurePowerOnUnit();
 
         int Count() const;
         DiskSummary Summary(int index, ViewOptions const& options, Language const& lang) const;
