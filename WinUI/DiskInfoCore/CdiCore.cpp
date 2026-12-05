@@ -1,0 +1,911 @@
+#include "stdafx.h"
+#include "AtaSmart.h"
+#include "OsInfoFx.h"
+#include "CdiCore.h"
+
+#include <cstdarg>
+#include <mutex>
+
+namespace cdi
+{
+    namespace
+    {
+        constexpr wchar_t kSep = 0x5C;
+        using A = CAtaSmart;
+        using Info = CAtaSmart::ATA_SMART_INFO;
+
+        std::wstring Str(CString const& s)
+        {
+            return std::wstring(s.GetString(), s.GetLength());
+        }
+
+        std::wstring Fmt(wchar_t const* format, ...)
+        {
+            CString s;
+            va_list args;
+            va_start(args, format);
+            s.FormatV(format, args);
+            va_end(args);
+            return Str(s);
+        }
+
+        void TrimRight(std::wstring& s)
+        {
+            while (!s.empty() && iswspace(s.back()))
+            {
+                s.pop_back();
+            }
+        }
+
+        Status FromDiskStatus(DWORD code)
+        {
+            switch (code)
+            {
+            case A::DISK_STATUS_GOOD: return Status::Good;
+            case A::DISK_STATUS_CAUTION: return Status::Caution;
+            case A::DISK_STATUS_BAD: return Status::Bad;
+            default: return Status::Unknown;
+            }
+        }
+
+        // CDiskInfoDlg::GetTemperatureClass
+        Status TemperatureStatus(Info const& v)
+        {
+            if (v.Temperature <= -300)
+            {
+                return Status::Unknown;
+            }
+            return v.Temperature >= v.AlarmTemperature ? Status::Bad : Status::Good;
+        }
+
+        std::wstring TemperatureText(int temperature, bool fahrenheit)
+        {
+            if (temperature > -300)
+            {
+                return fahrenheit ? Fmt(L"%d °F", temperature * 9 / 5 + 32) : Fmt(L"%d °C", temperature);
+            }
+            return fahrenheit ? L"-- °F" : L"-- °C";
+        }
+
+        std::wstring Smart(Language const& lang, CString const& section, std::wstring const& id)
+        {
+            return lang.Get(section.GetString(), id.c_str());
+        }
+
+        // Attribute name lookup used by CDiskInfoDlg::UpdateListCtrl.
+        std::wstring AttributeName(Language const& lang, CString const& section, std::wstring const& id, bool english, std::wstring const& vendorSpecific)
+        {
+            wchar_t buffer[256]{};
+            GetPrivateProfileStringW(section, id.c_str(), english ? vendorSpecific.c_str() : L"", buffer, 256, lang.DefaultPath().c_str());
+            if (english)
+            {
+                return buffer;
+            }
+            std::wstring en = buffer;
+            GetPrivateProfileStringW(section, id.c_str(), en.empty() ? vendorSpecific.c_str() : en.c_str(), buffer, 256, lang.Path().c_str());
+            return buffer;
+        }
+
+        bool InStandardRange(BYTE id, bool include16)
+        {
+            return (0x01 <= id && id <= 0x0D) || (include16 && id == 0x16)
+                || (0xBB <= id && id <= 0xC1) || (0xC3 <= id && id <= 0xD1)
+                || (0xD3 <= id && id <= 0xD4) || (0xDC <= id && id <= 0xE4)
+                || (0xE6 <= id && id <= 0xE7) || id == 0xF0 || id == 0xFA || id == 0xFE;
+        }
+
+        bool IsE7LifeVendor(DWORD vid)
+        {
+            return vid == A::SSD_VENDOR_SANDFORCE || vid == A::SSD_VENDOR_CORSAIR || vid == A::SSD_VENDOR_KINGSTON || vid == A::SSD_VENDOR_SKHYNIX
+                || vid == A::SSD_VENDOR_REALTEK || vid == A::SSD_VENDOR_SANDISK || vid == A::SSD_VENDOR_SSSTC || vid == A::SSD_VENDOR_APACER
+                || vid == A::SSD_VENDOR_JMICRON || vid == A::SSD_VENDOR_SEAGATE || vid == A::SSD_VENDOR_MAXIOTEK || vid == A::SSD_VENDOR_YMTC
+                || vid == A::SSD_VENDOR_SCY || vid == A::SSD_VENDOR_RECADATA || vid == A::SSD_VENDOR_ADATA_INDUSTRIAL;
+        }
+
+        // Life attributes as checked by CDiskInfoDlg::UpdateListCtrl (forReason=false)
+        // and CDiskInfoDlg::GetDiskStatusReason (forReason=true).
+        bool IsLifeAttribute(Info const& v, BYTE id, bool forReason)
+        {
+            DWORD vid = v.DiskVendorId;
+            return (id == 0xA9 && (vid == A::SSD_VENDOR_REALTEK || (vid == A::SSD_VENDOR_KINGSTON && v.HostReadsWritesUnit == A::HOST_READS_WRITES_32MB) || vid == A::SSD_VENDOR_SILICONMOTION))
+                || (id == 0xAD && ((!forReason && vid == A::SSD_VENDOR_TOSHIBA) || vid == A::SSD_VENDOR_KIOXIA))
+                || (id == 0xB1 && vid == A::SSD_VENDOR_SAMSUNG)
+                || (id == 0xBB && vid == A::SSD_VENDOR_MTRON)
+                || (id == 0xCA && (vid == A::SSD_VENDOR_MICRON || vid == A::SSD_VENDOR_MICRON_MU03 || vid == A::SSD_VENDOR_INTEL_DC || vid == A::SSD_VENDOR_SILICONMOTION_CVC))
+                || (id == 0xD1 && vid == A::SSD_VENDOR_INDILINX)
+                || (id == 0xE6 && ((forReason && (vid == A::SSD_VENDOR_WDC || vid == A::SSD_VENDOR_SANDISK)) || vid == A::SSD_VENDOR_SANDISK_LENOVO || vid == A::SSD_VENDOR_SANDISK_DELL))
+                || (id == 0xE7 && IsE7LifeVendor(vid))
+                || (id == 0xE8 && vid == A::SSD_VENDOR_PLEXTOR)
+                || (id == 0xE9 && (vid == A::SSD_VENDOR_INTEL || vid == A::SSD_VENDOR_OCZ || vid == A::SSD_VENDOR_OCZ_VECTOR || vid == A::SSD_VENDOR_SKHYNIX))
+                || (id == 0xE9 && vid == A::SSD_VENDOR_SANDISK_LENOVO_HELEN_VENUS)
+                || (id == 0xC9 && (vid == A::SSD_VENDOR_SANDISK_HP || vid == A::SSD_VENDOR_SANDISK_HP_VENUS));
+        }
+
+        // Icon selection from CDiskInfoDlg::UpdateListCtrl.
+        Status AttributeStatus(Info const& v, DWORD j)
+        {
+            auto const& a = v.Attribute[j];
+            auto const& t = v.Threshold[j];
+            DWORD vid = v.DiskVendorId;
+
+            if (v.IsNVMe)
+            {
+                if (v.Model.Find(L"Parallels") == 0 || v.Model.Find(L"VMware") == 0 || v.Model.Find(L"QEMU") == 0)
+                {
+                    return Status::Unknown;
+                }
+                if (a.Id == 0x01 && a.RawValue[0])
+                {
+                    return Status::Bad;
+                }
+                if (a.Id == 0x02)
+                {
+                    int temperature = MAKEWORD(v.Attribute[1].RawValue[0], v.Attribute[1].RawValue[1]) - 273;
+                    return temperature >= v.AlarmTemperature ? Status::Bad : Status::Good;
+                }
+                if (a.Id == 0x03)
+                {
+                    BYTE spare = v.Attribute[2].RawValue[0];
+                    BYTE threshold = v.Attribute[3].RawValue[0];
+                    if (threshold > 100 || (spare == 0 && threshold == 0))
+                    {
+                        return Status::Good;
+                    }
+                    if (spare < threshold)
+                    {
+                        return Status::Bad;
+                    }
+                    if (spare == threshold && threshold != 100)
+                    {
+                        return Status::Caution;
+                    }
+                    return Status::Good;
+                }
+                if (a.Id == 0x05 && (100 - a.RawValue[0]) <= v.ThresholdFF)
+                {
+                    return Status::Caution;
+                }
+                return Status::Good;
+            }
+
+            if (!(v.IsSmartCorrect && v.IsThresholdCorrect && !v.IsThresholdBug))
+            {
+                return Status::Unknown;
+            }
+
+            bool belowThreshold = t.ThresholdValue != 0 && a.CurrentValue < t.ThresholdValue;
+            if (!v.IsSsd && (a.Id == 0x05 || a.Id == 0xC5 || a.Id == 0xC6))
+            {
+                WORD raw = MAKEWORD(a.RawValue[0], a.RawValue[1]);
+                WORD threshold = a.Id == 0x05 ? v.Threshold05 : a.Id == 0xC5 ? v.ThresholdC5 : v.ThresholdC6;
+                if (belowThreshold)
+                {
+                    return Status::Bad;
+                }
+                return threshold > 0 && raw >= threshold ? Status::Caution : Status::Good;
+            }
+            if ((a.Id == 0xE8 && v.FlagLifeSanDiskUsbMemory) || a.Id == 0xC2 || a.Id == 0xB8)
+            {
+                return Status::Good;
+            }
+            if (a.Id == 0xE6 && (vid == A::SSD_VENDOR_WDC || vid == A::SSD_VENDOR_SANDISK))
+            {
+                if (v.FlagLifeSanDiskUsbMemory)
+                {
+                    return Status::Good;
+                }
+                int life = 0;
+                if (v.FlagLifeSanDisk0_1)
+                {
+                    life = 100 - (a.RawValue[1] * 256 + a.RawValue[0]) / 100;
+                }
+                else if (v.FlagLifeSanDiskLenovo)
+                {
+                    life = a.CurrentValue;
+                }
+                else
+                {
+                    life = 100 - a.RawValue[1];
+                }
+                if (life <= 0)
+                {
+                    return Status::Bad;
+                }
+                return life <= v.ThresholdFF ? Status::Caution : Status::Good;
+            }
+            if (IsLifeAttribute(v, a.Id, false))
+            {
+                if (v.FlagLifeRawValue || v.FlagLifeRawValueIncrement)
+                {
+                    return Status::Good;
+                }
+                if (a.CurrentValue == 0 || a.CurrentValue < t.ThresholdValue)
+                {
+                    return Status::Bad;
+                }
+                return a.CurrentValue <= v.ThresholdFF ? Status::Caution : Status::Good;
+            }
+            if (a.Id == 0x01 && vid == A::SSD_VENDOR_SANDFORCE)
+            {
+                if (a.CurrentValue == 0 && a.RawValue[0] == 0 && a.RawValue[1] == 0)
+                {
+                    return Status::Good;
+                }
+                return belowThreshold ? Status::Bad : Status::Good;
+            }
+            if ((v.IsSsd && !v.IsRawValues8) || InStandardRange(a.Id, true))
+            {
+                return belowThreshold ? Status::Bad : Status::Good;
+            }
+            return Status::Good;
+        }
+
+        // Raw value bytes (most significant first) as laid out by CDiskInfoDlg::UpdateListCtrl.
+        std::vector<BYTE> RawBytes(Info const& v, SMART_ATTRIBUTE const& a)
+        {
+            auto const& r = a.RawValue;
+            if (v.DiskVendorId == A::SSD_VENDOR_JMICRON && v.IsRawValues8)
+            {
+                return { a.Reserved, r[5], r[4], r[3], r[2], r[1], r[0], a.WorstValue };
+            }
+            if (v.DiskVendorId == A::SSD_VENDOR_INDILINX)
+            {
+                return { r[5], r[4], r[3], r[2], r[1], r[0], a.WorstValue, a.CurrentValue };
+            }
+            if (v.DiskVendorId == A::SSD_VENDOR_SANDFORCE || v.DiskVendorId == A::SSD_VENDOR_NVME)
+            {
+                return { a.Reserved, r[5], r[4], r[3], r[2], r[1], r[0] };
+            }
+            return { r[5], r[4], r[3], r[2], r[1], r[0] };
+        }
+
+        // m_RawValues: 0 = 16 [HEX], 1 = 10 [DEC], 2 = 10 [DEC] - 2byte, 3 = 10 [DEC] - 1byte
+        std::wstring RawText(std::vector<BYTE> const& bytes, int mode)
+        {
+            std::wstring out;
+            switch (mode)
+            {
+            case 3:
+                for (BYTE b : bytes)
+                {
+                    out += (out.empty() ? L"" : L" ") + std::to_wstring(b);
+                }
+                break;
+            case 2:
+            {
+                size_t i = 0;
+                if (bytes.size() % 2)
+                {
+                    out = std::to_wstring(bytes[0]);
+                    i = 1;
+                }
+                for (; i + 1 < bytes.size(); i += 2)
+                {
+                    out += (out.empty() ? L"" : L" ") + std::to_wstring(bytes[i] * 256 + bytes[i + 1]);
+                }
+                break;
+            }
+            case 1:
+            {
+                UINT64 value = 0;
+                for (BYTE b : bytes)
+                {
+                    value = (value << 8) + b;
+                }
+                out = std::to_wstring(value);
+                break;
+            }
+            default:
+                for (BYTE b : bytes)
+                {
+                    out += Fmt(L"%02X", b);
+                }
+                break;
+            }
+            return out;
+        }
+
+        // CDiskInfoDlg::GetDiskStatusReason
+        std::wstring DiskStatusReason(Info const& v, Language const& lang)
+        {
+            std::wstring result;
+            if (v.IsNVMe)
+            {
+                BYTE cw = v.SmartReadData[0];
+                if (cw & 0x01) { result += L"NG: Available spare capacity has fallen below the threshold.\r\n"; }
+                if (cw & 0x02) { result += L"NG: Temperature error (Overheat or Overcool)\r\n"; }
+                if (cw & 0x04) { result += L"NG: NVM subsystem reliability has been degraded.\r\n"; }
+                if (cw & 0x08) { result += L"NG: Media has been placed in Read Only Mode.\r\n"; }
+                if (cw & 0x10) { result += L"NG: Volatile memory backup device has Failed.\r\n"; }
+                if (cw & 0x20) { result += L"NG: Persistent memory region has become Read-Only.\r\n"; }
+                TrimRight(result);
+                return result;
+            }
+
+            std::wstring bad = lang.Get(L"DiskStatus", L"BAD");
+            std::wstring caution = lang.Get(L"DiskStatus", L"CAUTION");
+            if (v.DiskStatus == A::DISK_STATUS_BAD && !(v.IsSsd && v.IsRawValues8))
+            {
+                for (DWORD j = 0; j < v.AttributeCount; j++)
+                {
+                    auto const& a = v.Attribute[j];
+                    if ((v.IsSsd || InStandardRange(a.Id, false))
+                        && v.Threshold[j].ThresholdValue != 0 && a.CurrentValue < v.Threshold[j].ThresholdValue)
+                    {
+                        std::wstring id = Fmt(L"%02X", a.Id);
+                        result += bad + L" (" + id + L") " + Smart(lang, v.SmartKeyName, id) + L"\n";
+                    }
+                }
+            }
+            if (v.DiskStatus == A::DISK_STATUS_CAUTION || v.DiskStatus == A::DISK_STATUS_BAD)
+            {
+                for (DWORD j = 0; j < v.AttributeCount; j++)
+                {
+                    auto const& a = v.Attribute[j];
+                    std::wstring id = Fmt(L"%02X", a.Id);
+                    if (a.Id == 0x05 || a.Id == 0xC5 || a.Id == 0xC6)
+                    {
+                        DWORD value = MAKELONG(MAKEWORD(a.RawValue[0], a.RawValue[1]), MAKEWORD(a.RawValue[2], a.RawValue[3]));
+                        if (value != 0xFFFFFFFF && value != 0x0 && !v.IsSsd)
+                        {
+                            result += caution + L" [" + id + L"] " + lang.Get(L"Smart", id.c_str()) + Fmt(L" : %d\n", value);
+                        }
+                    }
+                    else if (IsLifeAttribute(v, a.Id, true))
+                    {
+                        result += (v.DiskStatus == A::DISK_STATUS_CAUTION ? caution : bad) + L" [" + id + L"] " + Smart(lang, v.SmartKeyName, id) + Fmt(L" : %d\n", v.Life);
+                    }
+                }
+            }
+            TrimRight(result);
+            return result;
+        }
+
+        // CDiskInfoDlg::GetLogicalDriveInfo (long form)
+        std::wstring LogicalDriveInfo(Info const& v)
+        {
+            std::wstring result;
+            for (int j = 0; j < 26; j++)
+            {
+                if (!(v.DriveLetterMap & (1 << j)))
+                {
+                    continue;
+                }
+                wchar_t letter = static_cast<wchar_t>(L'A' + j);
+                std::wstring root = Fmt(L"%c:%c", letter, kSep);
+                ULARGE_INTEGER freeToCaller{}, total{}, totalFree{};
+                wchar_t volumeName[256]{};
+                GetDiskFreeSpaceExW(root.c_str(), &freeToCaller, &total, &totalFree);
+                GetVolumeInformationW(root.c_str(), volumeName, 256, nullptr, nullptr, nullptr, nullptr, 0);
+                if (total.QuadPart == 0)
+                {
+                    result += Fmt(L"%c: %s\r\n", letter, volumeName);
+                }
+                else if (totalFree.QuadPart < total.QuadPart)
+                {
+                    result += Fmt(L"%c: %s [%.1f/%.1f GB (%.1f %%)]\r\n", letter, volumeName,
+                        totalFree.QuadPart / 1024 / 1024 / 1024.0, total.QuadPart / 1024 / 1024 / 1024.0,
+                        static_cast<double>(totalFree.QuadPart) / static_cast<double>(total.QuadPart) * 100);
+                }
+                else
+                {
+                    result += Fmt(L"%c: %s [%.1f/%.1f GB]\r\n", letter, volumeName,
+                        totalFree.QuadPart / 1024 / 1024 / 1024.0, total.QuadPart / 1024 / 1024 / 1024.0);
+                }
+            }
+            TrimRight(result);
+            return result;
+        }
+
+        std::wstring SizeTooltip(int gb)
+        {
+            if (gb > 1024 * 1024)
+            {
+                return Fmt(L"%.3f PB", gb / 1024.0 / 1024.0);
+            }
+            if (gb > 1024)
+            {
+                return Fmt(L"%.3f TB", gb / 1024.0);
+            }
+            return gb ? Fmt(L"%d GB", gb) : L"";
+        }
+
+        std::wstring Capacity(Info const& v, Language const& lang)
+        {
+            if (v.TotalDiskSize >= 1000)
+            {
+                return Fmt(L"%.1f GB", v.TotalDiskSize / 1000.0);
+            }
+            if (v.TotalDiskSize > 0)
+            {
+                return Fmt(L"%d MB", v.TotalDiskSize);
+            }
+            return lang.Get(L"Dialog", L"UNKNOWN");
+        }
+
+        std::wstring Mask(CString const& serial)
+        {
+            return std::wstring(static_cast<size_t>(serial.GetLength()), L'*');
+        }
+    }
+
+    std::wstring StatusText(Status status, Language const& lang)
+    {
+        switch (status)
+        {
+        case Status::Good: return lang.Get(L"DiskStatus", L"GOOD");
+        case Status::Caution: return lang.Get(L"DiskStatus", L"CAUTION");
+        case Status::Bad: return lang.Get(L"DiskStatus", L"BAD");
+        default: return lang.Get(L"DiskStatus", L"UNKNOWN");
+        }
+    }
+
+    void Language::Load(std::wstring const& dir, std::wstring const& name)
+    {
+        m_defaultPath = dir + L"English.lang";
+        m_name = name;
+        m_path = dir + name + L".lang";
+        if (GetFileAttributesW(m_path.c_str()) == INVALID_FILE_ATTRIBUTES)
+        {
+            m_name = L"English";
+            m_path = m_defaultPath;
+        }
+    }
+
+    std::wstring Language::Get(wchar_t const* section, wchar_t const* key, bool english) const
+    {
+        wchar_t buffer[512]{};
+        if (!english)
+        {
+            GetPrivateProfileStringW(section, key, L"", buffer, 512, m_path.c_str());
+            if (buffer[0])
+            {
+                return buffer;
+            }
+        }
+        GetPrivateProfileStringW(section, key, L"", buffer, 512, m_defaultPath.c_str());
+        return buffer;
+    }
+
+    std::vector<std::pair<std::wstring, std::wstring>> Language::List(std::wstring const& dir)
+    {
+        std::vector<std::pair<std::wstring, std::wstring>> result;
+        WIN32_FIND_DATAW data{};
+        HANDLE find = FindFirstFileW((dir + L"*.lang").c_str(), &data);
+        if (find == INVALID_HANDLE_VALUE)
+        {
+            return result;
+        }
+        do
+        {
+            std::wstring file = data.cFileName;
+            std::wstring name = file.substr(0, file.size() - 5);
+            wchar_t display[256]{};
+            GetPrivateProfileStringW(L"Language", L"LANGUAGE", name.c_str(), display, 256, (dir + file).c_str());
+            result.emplace_back(name, display);
+        } while (FindNextFileW(find, &data));
+        FindClose(find);
+        return result;
+    }
+
+    struct Engine::Impl
+    {
+        CAtaSmart ata;
+        mutable std::mutex mutex;
+    };
+
+    Engine::Engine() : m(std::make_unique<Impl>())
+    {
+    }
+
+    Engine::~Engine() = default;
+
+    // CDiskInfoDlg::OnInitDialog / CDiskInfoDlg::InitAta
+    void Engine::Init(EngineOptions const& o, std::wstring const& ini)
+    {
+        std::lock_guard lock(m->mutex);
+        // Keep the multithreaded apartment alive for the WMI objects CAtaSmart uses.
+        (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+
+        auto& ata = m->ata;
+        auto off = [&ini](wchar_t const* section, wchar_t const* key, int defaultValue)
+        {
+            return !GetPrivateProfileIntW(section, key, defaultValue, ini.c_str());
+        };
+        ata.FlagUsbSat = off(L"USB", L"SAT", 1);
+        ata.FlagUsbIodata = off(L"USB", L"IODATA", 1);
+        ata.FlagUsbSunplus = off(L"USB", L"Sunplus", 1);
+        ata.FlagUsbLogitec = off(L"USB", L"Logitec", 1);
+        ata.FlagUsbProlific = off(L"USB", L"Prolific", 1);
+        ata.FlagUsbJmicron = off(L"USB", L"JMicron", 1);
+        ata.FlagUsbCypress = off(L"USB", L"Cypress", 1);
+        ata.FlagUsbASM1352R = off(L"USB", L"ASM1352R", 0);
+        ata.FlagUsbRealtek9220DP = off(L"USB", L"RTL9220DP", 0);
+        ata.FlagUsbMemory = off(L"USB", L"UsbMemory", 0);
+        ata.FlagUsbNVMeJMicron = off(L"USB", L"NVMeJMicron", 1);
+        ata.FlagUsbNVMeASMedia = off(L"USB", L"NVMeASMedia", 1);
+        ata.FlagUsbNVMeRealtek = off(L"USB", L"NVMeRealtek", 1);
+        ata.FlagAMD_RC2 = off(L"Setting", L"AMD_RC2", 1);
+        ata.FlagMegaRAID = off(L"Setting", L"MegaRAID", 1);
+        ata.FlagIntelVROC = off(L"Setting", L"IntelVROC", 1);
+#ifdef JMICRON_USB_RAID_SUPPORT
+        ata.FlagUsbJMS56X = off(L"Setting", L"JMS56X", 0);
+        ata.FlagUsbJMB39X = off(L"Setting", L"JMB39X", 0);
+        ata.FlagUsbJMS586_20 = off(L"Setting", L"JMS586_20", 0);
+        ata.FlagUsbJMS586_40 = off(L"Setting", L"JMS586_40", 0);
+        ata.FlagUsbJMS59X = off(L"Setting", L"JMS59X", 0);
+#endif
+        ata.CsmiType = GetPrivateProfileIntW(L"Setting", L"CsmiType", A::CSMI_TYPE_ENABLE_AUTO, ini.c_str());
+        ata.SetAtaPassThroughSmart(o.ataPassThroughSmart);
+
+        BOOL workaroundHD204UI = GetPrivateProfileIntW(L"Workaround", L"HD204UI", 0, ini.c_str());
+        BOOL workaroundAdataSsd = GetPrivateProfileIntW(L"Workaround", L"AdataSsd", 1, ini.c_str());
+        BOOL changed = FALSE;
+        ata.Init(o.useWmi, o.advancedDiskSearch, &changed, workaroundHD204UI, workaroundAdataSsd, o.hideNoSmartDisk, o.sortDriveLetter, o.hideRaidVolume);
+
+        for (int i = 0; i < ata.vars.GetCount(); i++)
+        {
+            auto& v = ata.vars[i];
+            LPCWSTR key = v.ModelSerial;
+            int unitType = GetPrivateProfileIntW(L"PowerOnUnit", key, -1, ini.c_str());
+            if (unitType >= 0)
+            {
+                if (v.DetectedTimeUnitType == A::POWER_ON_MILLI_SECONDS)
+                {
+                    unitType = A::POWER_ON_MILLI_SECONDS;
+                }
+                else if (v.DetectedTimeUnitType == A::POWER_ON_10_MINUTES)
+                {
+                    unitType = A::POWER_ON_10_MINUTES;
+                }
+                v.MeasuredTimeUnitType = unitType;
+                v.MeasuredPowerOnHours = ata.GetPowerOnHoursEx(i, unitType);
+            }
+            v.AlarmTemperature = GetPrivateProfileIntW(L"AlarmTemperature", key, v.IsSsd ? 60 : 50, ini.c_str());
+            v.AlarmHealthStatus = GetPrivateProfileIntW(L"AlarmHealthStatus", key, 1, ini.c_str());
+            v.Threshold05 = static_cast<WORD>(GetPrivateProfileIntW(L"ThreasholdOfCaution05", key, 1, ini.c_str()));
+            v.ThresholdC5 = static_cast<WORD>(GetPrivateProfileIntW(L"ThreasholdOfCautionC5", key, 1, ini.c_str()));
+            v.ThresholdC6 = static_cast<WORD>(GetPrivateProfileIntW(L"ThreasholdOfCautionC6", key, 1, ini.c_str()));
+            v.ThresholdFF = static_cast<WORD>(GetPrivateProfileIntW(L"ThreasholdOfCautionFF", key, 10, ini.c_str()));
+            v.DiskStatus = ata.CheckDiskStatus(i);
+        }
+    }
+
+    // CDiskInfoDlg::Refresh
+    std::vector<Change> Engine::Refresh()
+    {
+        std::lock_guard lock(m->mutex);
+        std::vector<Change> changes;
+        for (int i = 0; i < m->ata.vars.GetCount(); i++)
+        {
+            switch (m->ata.UpdateSmartInfo(i))
+            {
+            case A::SMART_STATUS_MAJOR_CHANGE: changes.push_back(Change::Major); break;
+            case A::SMART_STATUS_MINOR_CHANGE: changes.push_back(Change::Minor); break;
+            default: changes.push_back(Change::None); break;
+            }
+        }
+        return changes;
+    }
+
+    int Engine::Count() const
+    {
+        std::lock_guard lock(m->mutex);
+        return static_cast<int>(m->ata.vars.GetCount());
+    }
+
+    DiskSummary Engine::Summary(int index, ViewOptions const& o, Language const& lang) const
+    {
+        std::lock_guard lock(m->mutex);
+        auto const& v = m->ata.vars[index];
+        DiskSummary s;
+        s.model = Str(v.Model);
+        s.status = FromDiskStatus(v.DiskStatus);
+        s.statusText = StatusText(s.status, lang);
+        if (v.Life >= 0)
+        {
+            s.statusText += Fmt(L" (%d %%)", v.Life);
+        }
+        s.temperature = TemperatureText(v.Temperature, o.fahrenheit);
+        s.temperatureStatus = TemperatureStatus(v);
+        s.driveLetters = Str(v.DriveMap);
+        return s;
+    }
+
+    // CDiskInfoDlg::ChangeDisk + CDiskInfoDlg::UpdateListCtrl
+    DiskDetails Engine::Details(int index, ViewOptions const& o, Language const& lang) const
+    {
+        std::lock_guard lock(m->mutex);
+        auto const& v = m->ata.vars[index];
+        DiskDetails d;
+        std::wstring unknown = lang.Get(L"Dialog", L"UNKNOWN");
+
+        d.health = FromDiskStatus(v.DiskStatus);
+        d.healthText = StatusText(d.health, lang);
+        if (v.Life >= 0)
+        {
+            d.healthText += Fmt(L"\n%d %%", v.Life);
+        }
+        d.healthReason = DiskStatusReason(v, lang);
+
+        d.temperature = TemperatureText(v.Temperature, o.fahrenheit);
+        d.temperatureStatus = TemperatureStatus(v);
+        for (int j = 0; j < 8; j++)
+        {
+            if (v.TemperatureNVMe[j] > -270)
+            {
+                d.temperatureTooltip += lang.Get(L"SmartNVMe", std::to_wstring(j + 12).c_str()) + L": " + TemperatureText(v.TemperatureNVMe[j], o.fahrenheit) + L"\r\n";
+            }
+        }
+        TrimRight(d.temperatureTooltip);
+
+        d.driveMap = Str(v.DriveMap);
+        d.driveMapTooltip = LogicalDriveInfo(v);
+        d.serialNumber = o.hideSerialNumber ? Mask(v.SerialNumber) : Str(v.SerialNumber);
+        d.firmware = Str(v.FirmwareRev);
+
+        d.powerOnCount = v.PowerOnCount > 0 ? Fmt(L"%d %s", v.PowerOnCount, lang.Get(L"Dialog", L"POWER_ON_COUNT_UNIT").c_str()) : unknown;
+
+        int const powerOnHours = v.MeasuredPowerOnHours > 0 ? v.MeasuredPowerOnHours : v.DetectedPowerOnHours;
+        DWORD const timeUnitType = v.MeasuredPowerOnHours > 0 ? v.MeasuredTimeUnitType : v.DetectedTimeUnitType;
+        if (powerOnHours >= 0)
+        {
+            bool maybeMinutes = timeUnitType == A::POWER_ON_MINUTES && v.IsMaxtorMinute;
+            std::wstring hoursUnit = lang.Get(L"Dialog", L"POWER_ON_HOURS_UNIT");
+            int years = powerOnHours / (365 * 24);
+            int days = (powerOnHours - 365 * 24 * years) / 24;
+            int hours = powerOnHours % 24;
+            if (years > 0)
+            {
+                d.powerOnHoursTooltip = Fmt(L"%d %s %d %s %d %s%s", years, lang.Get(L"Dialog", L"POWER_ON_YEARS_UNIT").c_str(),
+                    days, lang.Get(L"Dialog", L"POWER_ON_DAYS_UNIT").c_str(), hours, hoursUnit.c_str(), maybeMinutes ? L" (?)" : L"");
+            }
+            else
+            {
+                d.powerOnHoursTooltip = Fmt(L"%d %s %d %s%s", days, lang.Get(L"Dialog", L"POWER_ON_DAYS_UNIT").c_str(),
+                    hours, hoursUnit.c_str(), maybeMinutes ? L" (?)" : L"");
+            }
+            d.powerOnHours = Fmt(L"%d%s%s", powerOnHours, maybeMinutes ? L"?" : L" ", hoursUnit.c_str());
+        }
+        else
+        {
+            d.powerOnHours = unknown;
+        }
+
+        if (v.HostReads >= 0)
+        {
+            d.field1 = { lang.Get(L"Dialog", L"TOTAL_HOST_READS"), Fmt(L"%d GB", v.HostReads), SizeTooltip(v.HostReads) };
+        }
+        else if (v.BufferSize == 0xFFFF * 512)
+        {
+            d.field1 = { lang.Get(L"Dialog", L"BUFFER_SIZE"), L">= 32 MB", L"" };
+        }
+        else if (v.BufferSize > 0)
+        {
+            d.field1 = { lang.Get(L"Dialog", L"BUFFER_SIZE"), Fmt(L"%d KB", v.BufferSize / 1024), L"" };
+        }
+        else
+        {
+            d.field1 = { L"----", L"----", L"" };
+        }
+
+        if (v.HostWrites >= 0)
+        {
+            d.field2 = { lang.Get(L"Dialog", L"TOTAL_HOST_WRITES"), Fmt(L"%d GB", v.HostWrites), SizeTooltip(v.HostWrites) };
+        }
+        else if (v.NvCacheSize > 0)
+        {
+            d.field2 = { lang.Get(L"Dialog", L"NV_CACHE_SIZE"), Fmt(L"%d MB", static_cast<DWORD>(v.NvCacheSize / 1024 / 1024)), L"" };
+        }
+        else
+        {
+            d.field2 = { L"----", L"----", L"" };
+        }
+
+        if (v.NandWrites >= 0)
+        {
+            d.field3 = { lang.Get(L"Dialog", L"TOTAL_NAND_WRITES"), Fmt(L"%d GB", v.NandWrites), SizeTooltip(v.NandWrites) };
+        }
+        else if (v.GBytesErased >= 0)
+        {
+            d.field3 = { lang.Get(L"SmartSandForce", L"64"), Fmt(L"%d GB", v.GBytesErased), L"" };
+        }
+        else if (v.NominalMediaRotationRate == 1)
+        {
+            d.field3 = { lang.Get(L"Dialog", L"ROTATION_RATE"), L"---- (SSD)", L"" };
+        }
+        else if (v.NominalMediaRotationRate > 0)
+        {
+            d.field3 = { lang.Get(L"Dialog", L"ROTATION_RATE"), Fmt(L"%d RPM", v.NominalMediaRotationRate), L"" };
+        }
+        else
+        {
+            d.field3 = { L"----", L"----", L"" };
+        }
+
+        if (!(v.CurrentTransferMode.IsEmpty() && v.MaxTransferMode.IsEmpty()))
+        {
+            d.transferMode = Str(v.CurrentTransferMode) + L" | " + Str(v.MaxTransferMode);
+        }
+        d.interfaceName = Str(v.Interface);
+        d.standard = v.MinorVersion.IsEmpty() ? Str(v.MajorVersion) : Str(v.MajorVersion) + L" | " + Str(v.MinorVersion);
+
+        if (v.IsNVMe)
+        {
+            d.featuresTooltip = L"S.M.A.R.T.: Self-Monitoring, Analysis and Reporting Technology\nTRIM: Trim function of DATA SET MANAGEMENT command\nVolatileWriteCache: Volatile Write Cache Present";
+        }
+        else
+        {
+            d.featuresTooltip = L"S.M.A.R.T.: Self-Monitoring, Analysis and Reporting Technology\nAPM: Advanced Power Management\nAAM: Automatic Acoustic Management\nNCQ: Native Command Queuing\nTRIM: Trim function of DATA SET MANAGEMENT command\nDevSleep: Device Sleep\nStreaming: Streaming Feature Set\nGPL: General Purpose Log";
+        }
+        std::pair<BOOL, wchar_t const*> const features[] = {
+            { v.IsSmartSupported, L"S.M.A.R.T." }, { v.IsApmSupported, L"APM" }, { v.IsAamSupported, L"AAM" },
+            { v.IsNcqSupported, L"NCQ" }, { v.IsTrimSupported, L"TRIM" }, { v.IsDeviceSleepSupported, L"DevSleep" },
+            { v.IsStreamingSupported, L"Streaming" }, { v.IsGplSupported, L"GPL" }, { v.IsVolatileWriteCachePresent, L"VolatileWriteCache" },
+        };
+        for (auto const& [supported, name] : features)
+        {
+            if (supported)
+            {
+                d.features += (d.features.empty() ? L"" : L", ") + std::wstring(name);
+            }
+        }
+
+        d.modelCapacity = Str(v.Model) + L" : " + Capacity(v, lang);
+        d.modelTooltip = d.modelCapacity + L"\r\n" + Str(v.Enclosure);
+
+        // Column widths from CDiskInfoDlg::RebuildListHeader
+        if (v.DiskVendorId == A::SSD_VENDOR_NVME || v.DiskVendorId == A::SSD_VENDOR_INDILINX)
+        {
+            d.showCurrent = d.showWorst = d.showThreshold = false;
+        }
+        else if (v.DiskVendorId == A::SSD_VENDOR_JMICRON && v.IsRawValues8)
+        {
+            d.showWorst = d.showThreshold = false;
+        }
+
+        std::wstring vendorSpecific = lang.Get(L"Smart", L"VENDOR_SPECIFIC", o.smartEnglish);
+        for (DWORD j = 0; j < v.AttributeCount; j++)
+        {
+            auto const& a = v.Attribute[j];
+            if (a.Id == 0x00 || a.Id == 0xFF)
+            {
+                continue;
+            }
+            AttributeRow row;
+            row.status = AttributeStatus(v, j);
+            row.id = Fmt(L"%02X", a.Id);
+            row.name = AttributeName(lang, v.SmartKeyName, row.id, o.smartEnglish, vendorSpecific);
+            if (v.DiskVendorId == A::SSD_VENDOR_NVME || v.DiskVendorId == A::SSD_VENDOR_INDILINX)
+            {
+                row.current = row.worst = row.threshold = L"---";
+            }
+            else if (v.DiskVendorId == A::SSD_VENDOR_JMICRON && v.IsRawValues8)
+            {
+                row.current = std::to_wstring(a.CurrentValue);
+                row.worst = row.threshold = L"---";
+            }
+            else
+            {
+                row.current = std::to_wstring(a.CurrentValue);
+                row.worst = std::to_wstring(a.WorstValue);
+                row.threshold = v.IsThresholdCorrect ? std::to_wstring(v.Threshold[j].ThresholdValue) : L"---";
+            }
+            row.raw = RawText(RawBytes(v, a), o.rawValues);
+            d.attributes.push_back(std::move(row));
+        }
+        return d;
+    }
+
+    // Based on CDiskInfoDlg::SaveText
+    std::wstring Engine::Report(ViewOptions const& o, Language const& lang) const
+    {
+        int count = Count();
+        std::wstring text;
+        text += L"----------------------------------------------------------------------------\r\n";
+        text += std::wstring(L"CrystalDiskInfo ") + PRODUCT_VERSION + L" (C) " + PRODUCT_COPY_YEAR + L" hiyohiyo\r\n";
+        text += L"                                Crystal Dew World: https://crystalmark.info/\r\n";
+        text += L"----------------------------------------------------------------------------\r\n\r\n";
+
+        CString osFullName, osName, osVersion, osArchitecture;
+        GetOsName(osFullName, osName, osVersion, osArchitecture);
+        SYSTEMTIME st{};
+        GetLocalTime(&st);
+        text += L"    OS : " + Str(osFullName) + L"\r\n";
+        text += Fmt(L"  Date : %04d/%02d/%02d %d:%02d:%02d\r\n\r\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+
+        {
+            std::lock_guard lock(m->mutex);
+            text += L"-- Controller Map ----------------------------------------------------------\r\n";
+            text += Str(m->ata.m_ControllerMap);
+            text += L"\r\n-- Disk List ---------------------------------------------------------------\r\n";
+            for (int i = 0; i < count; i++)
+            {
+                auto const& v = m->ata.vars[i];
+                text += v.TotalDiskSize >= 1000 ? Fmt(L" (%02d) %s : %.1f GB", i + 1, v.Model.GetString(), v.TotalDiskSize / 1000.0)
+                                                : Fmt(L" (%02d) %s : %d MB", i + 1, v.Model.GetString(), v.TotalDiskSize);
+                if (v.PhysicalDriveId < 0)
+                {
+                    text += Fmt(L" [X/%d/%d, %s]", v.ScsiPort, v.ScsiTargetId, v.CommandTypeString.GetString());
+                }
+                else if (v.ScsiPort < 0)
+                {
+                    text += Fmt(L" [%d/X/X, %s]", v.PhysicalDriveId, v.CommandTypeString.GetString());
+                    if (v.UsbVendorId > 0 && v.UsbProductId > 0)
+                    {
+                        text += Fmt(L" (V=%04X, P=%04X)", v.UsbVendorId, v.UsbProductId);
+                    }
+                }
+                else
+                {
+                    text += Fmt(L" [%d/%d/%d, %s]", v.PhysicalDriveId, v.ScsiPort, v.ScsiTargetId, v.CommandTypeString.GetString());
+                }
+                if (!v.SsdVendorString.IsEmpty())
+                {
+                    text += L" - " + Str(v.SsdVendorString);
+                }
+                text += L"\r\n";
+            }
+            text += L"\r\n";
+        }
+
+        ViewOptions reportOptions = o;
+        reportOptions.rawValues = 0;
+        for (int i = 0; i < count; i++)
+        {
+            DiskDetails d = Details(i, reportOptions, lang);
+            std::wstring health = d.healthText;
+            for (auto& c : health)
+            {
+                if (c == L'\n')
+                {
+                    c = L' ';
+                }
+            }
+            auto field = [&text](wchar_t const* label, std::wstring const& value)
+            {
+                text += Fmt(L"%16s : %s\r\n", label, value.c_str());
+            };
+            text += L"----------------------------------------------------------------------------\r\n";
+            text += Fmt(L" (%02d) %s\r\n", i + 1, d.modelCapacity.c_str());
+            text += L"----------------------------------------------------------------------------\r\n";
+            field(L"Firmware", d.firmware);
+            field(L"Serial Number", d.serialNumber);
+            field(L"Interface", d.interfaceName);
+            field(L"Standard", d.standard);
+            field(L"Transfer Mode", d.transferMode);
+            field(L"Power On Hours", d.powerOnHours);
+            field(L"Power On Count", d.powerOnCount);
+            for (LabeledValue const* f : { &d.field1, &d.field2, &d.field3 })
+            {
+                if (f->label != L"----")
+                {
+                    field(f->label.c_str(), f->value);
+                }
+            }
+            field(L"Temperature", d.temperature);
+            field(L"Health Status", health);
+            field(L"Features", d.features);
+            field(L"Drive Letter", d.driveMap);
+            text += L"\r\n-- S.M.A.R.T. --------------------------------------------------------------\r\n";
+            if (!d.showCurrent)
+            {
+                text += L"ID RawValues(7) Attribute Name\r\n";
+                for (auto const& row : d.attributes)
+                {
+                    text += row.id + L" " + row.raw + L" " + row.name + L"\r\n";
+                }
+            }
+            else
+            {
+                text += L"ID Cur Wor Thr RawValues(6) Attribute Name\r\n";
+                for (auto const& row : d.attributes)
+                {
+                    text += Fmt(L"%s %3s %3s %3s %s %s\r\n", row.id.c_str(), row.current.c_str(), row.worst.c_str(), row.threshold.c_str(), row.raw.c_str(), row.name.c_str());
+                }
+            }
+            text += L"\r\n";
+        }
+        return text;
+    }
+}
