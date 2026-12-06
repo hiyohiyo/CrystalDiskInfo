@@ -407,7 +407,7 @@ namespace winrt::DiskInfoWinUI::implementation
         m_powerOnHours.label.Text(hstring(m_lang.Get(L"Dialog", L"POWER_ON_HOURS")));
         m_standard.label.Text(hstring(m_lang.Get(L"Dialog", L"STANDARD")));
         m_features.label.Text(hstring(m_lang.Get(L"Dialog", L"FEATURE")));
-        if (m_engine->Count() == 0)
+        if (!m_busy && m_engine->Count() == 0)
         {
             m_field1.label.Text(hstring(m_lang.Get(L"Dialog", L"BUFFER_SIZE")));
             m_field2.label.Text(hstring(m_lang.Get(L"Dialog", L"NV_CACHE_SIZE")));
@@ -484,6 +484,8 @@ namespace winrt::DiskInfoWinUI::implementation
         StatusText().Text(hstring(status));
         RefreshItem().IsEnabled(!busy);
         RescanItem().IsEnabled(!busy);
+        CopyItem().IsEnabled(!busy);
+        SaveTextItem().IsEnabled(!busy);
         AdvancedSearchItem().IsEnabled(!busy);
         HideNoSmartItem().IsEnabled(!busy);
         HideRaidVolumeItem().IsEnabled(!busy);
@@ -514,10 +516,6 @@ namespace winrt::DiskInfoWinUI::implementation
         if (engine->PowerOnUnitPending())
         {
             m_unitTimer.Start();
-        }
-        if (m_selected >= engine->Count())
-        {
-            m_selected = 0;
         }
         UpdateDiskList();
         UpdateDetails();
@@ -556,12 +554,21 @@ namespace winrt::DiskInfoWinUI::implementation
 
     void MainWindow::UpdateDiskList()
     {
+        if (m_busy)
+        {
+            return;
+        }
+        auto const summaries = m_engine->Summaries(ViewOptions(), m_lang);
+        int const count = static_cast<int>(summaries.size());
+        if (m_selected >= count)
+        {
+            m_selected = 0;
+        }
         DiskStrip().Children().Clear();
         DiskMenu().Items().Clear();
-        int count = m_engine->Count();
         for (int i = 0; i < count; i++)
         {
-            cdi::DiskSummary summary = m_engine->Summary(i, ViewOptions(), m_lang);
+            auto const& summary = summaries[i];
 
             Shapes::Ellipse dot;
             dot.Width(12);
@@ -684,9 +691,14 @@ namespace winrt::DiskInfoWinUI::implementation
 
     void MainWindow::UpdateDetails()
     {
+        if (m_busy)
+        {
+            return;
+        }
         AttributeList().Items().Clear();
         AttributeHeader().Children().Clear();
-        if (m_engine->Count() == 0)
+        auto details = m_engine->Details(m_selected, ViewOptions(), m_lang);
+        if (!details)
         {
             m_details = {};
             ModelText().Text(hstring(m_lang.Get(L"Message", L"DISK_NOT_FOUND")));
@@ -702,7 +714,7 @@ namespace winrt::DiskInfoWinUI::implementation
             return;
         }
 
-        m_details = m_engine->Details(m_selected, ViewOptions(), m_lang);
+        m_details = std::move(*details);
         auto const& d = m_details;
         ModelText().Text(hstring(d.modelCapacity));
         SetToolTip(ModelText(), d.modelTooltip);

@@ -720,29 +720,34 @@ namespace cdi
         return static_cast<int>(m->ata.vars.GetCount());
     }
 
-    DiskSummary Engine::Summary(int index, ViewOptions const& o, Language const& lang) const
+    std::vector<DiskSummary> Engine::Summaries(ViewOptions const& o, Language const& lang) const
     {
         std::lock_guard lock(m->mutex);
-        auto const& v = m->ata.vars[index];
-        DiskSummary s;
-        s.model = Str(v.Model);
-        s.status = FromDiskStatus(v.DiskStatus);
-        s.statusText = StatusText(s.status, lang);
-        if (v.Life >= 0)
+        auto const count = m->ata.vars.GetCount();
+        std::vector<DiskSummary> summaries;
+        summaries.reserve(count);
+        for (INT_PTR i = 0; i < count; i++)
         {
-            s.statusText += Fmt(L" (%d %%)", v.Life);
+            auto const& v = m->ata.vars[i];
+            DiskSummary s;
+            s.model = Str(v.Model);
+            s.status = FromDiskStatus(v.DiskStatus);
+            s.statusText = StatusText(s.status, lang);
+            if (v.Life >= 0)
+            {
+                s.statusText += Fmt(L" (%d %%)", v.Life);
+            }
+            s.temperature = TemperatureText(v.Temperature, o.fahrenheit);
+            s.temperatureStatus = TemperatureStatus(v);
+            s.driveLetters = Str(v.DriveMap);
+            summaries.push_back(std::move(s));
         }
-        s.temperature = TemperatureText(v.Temperature, o.fahrenheit);
-        s.temperatureStatus = TemperatureStatus(v);
-        s.driveLetters = Str(v.DriveMap);
-        return s;
+        return summaries;
     }
 
     // CDiskInfoDlg::ChangeDisk + CDiskInfoDlg::UpdateListCtrl
-    DiskDetails Engine::Details(int index, ViewOptions const& o, Language const& lang) const
+    static DiskDetails BuildDetails(Info const& v, ViewOptions const& o, Language const& lang)
     {
-        std::lock_guard lock(m->mutex);
-        auto const& v = m->ata.vars[index];
         DiskDetails d;
         std::wstring unknown = lang.Get(L"Dialog", L"UNKNOWN");
 
@@ -923,10 +928,19 @@ namespace cdi
         return d;
     }
 
+    std::optional<DiskDetails> Engine::Details(int index, ViewOptions const& o, Language const& lang) const
+    {
+        std::lock_guard lock(m->mutex);
+        if (index < 0 || index >= m->ata.vars.GetCount())
+        {
+            return std::nullopt;
+        }
+        return BuildDetails(m->ata.vars[index], o, lang);
+    }
+
     // Based on CDiskInfoDlg::SaveText
     std::wstring Engine::Report(ViewOptions const& o, Language const& lang) const
     {
-        int count = Count();
         std::wstring text;
         text += L"----------------------------------------------------------------------------\r\n";
         text += std::wstring(L"CrystalDiskInfo ") + PRODUCT_VERSION + L" (C) " + PRODUCT_COPY_YEAR + L" hiyohiyo\r\n";
@@ -940,46 +954,46 @@ namespace cdi
         text += L"    OS : " + Str(osFullName) + L"\r\n";
         text += Fmt(L"  Date : %04d/%02d/%02d %d:%02d:%02d\r\n\r\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
+        std::lock_guard lock(m->mutex);
+        int const count = static_cast<int>(m->ata.vars.GetCount());
+        text += L"-- Controller Map ----------------------------------------------------------\r\n";
+        text += Str(m->ata.m_ControllerMap);
+        text += L"\r\n-- Disk List ---------------------------------------------------------------\r\n";
+        for (int i = 0; i < count; i++)
         {
-            std::lock_guard lock(m->mutex);
-            text += L"-- Controller Map ----------------------------------------------------------\r\n";
-            text += Str(m->ata.m_ControllerMap);
-            text += L"\r\n-- Disk List ---------------------------------------------------------------\r\n";
-            for (int i = 0; i < count; i++)
+            auto const& v = m->ata.vars[i];
+            text += v.TotalDiskSize >= 1000 ? Fmt(L" (%02d) %s : %.1f GB", i + 1, v.Model.GetString(), v.TotalDiskSize / 1000.0)
+                                            : Fmt(L" (%02d) %s : %d MB", i + 1, v.Model.GetString(), v.TotalDiskSize);
+            if (v.PhysicalDriveId < 0)
             {
-                auto const& v = m->ata.vars[i];
-                text += v.TotalDiskSize >= 1000 ? Fmt(L" (%02d) %s : %.1f GB", i + 1, v.Model.GetString(), v.TotalDiskSize / 1000.0)
-                                                : Fmt(L" (%02d) %s : %d MB", i + 1, v.Model.GetString(), v.TotalDiskSize);
-                if (v.PhysicalDriveId < 0)
+                text += Fmt(L" [X/%d/%d, %s]", v.ScsiPort, v.ScsiTargetId, v.CommandTypeString.GetString());
+            }
+            else if (v.ScsiPort < 0)
+            {
+                text += Fmt(L" [%d/X/X, %s]", v.PhysicalDriveId, v.CommandTypeString.GetString());
+                if (v.UsbVendorId > 0 && v.UsbProductId > 0)
                 {
-                    text += Fmt(L" [X/%d/%d, %s]", v.ScsiPort, v.ScsiTargetId, v.CommandTypeString.GetString());
+                    text += Fmt(L" (V=%04X, P=%04X)", v.UsbVendorId, v.UsbProductId);
                 }
-                else if (v.ScsiPort < 0)
-                {
-                    text += Fmt(L" [%d/X/X, %s]", v.PhysicalDriveId, v.CommandTypeString.GetString());
-                    if (v.UsbVendorId > 0 && v.UsbProductId > 0)
-                    {
-                        text += Fmt(L" (V=%04X, P=%04X)", v.UsbVendorId, v.UsbProductId);
-                    }
-                }
-                else
-                {
-                    text += Fmt(L" [%d/%d/%d, %s]", v.PhysicalDriveId, v.ScsiPort, v.ScsiTargetId, v.CommandTypeString.GetString());
-                }
-                if (!v.SsdVendorString.IsEmpty())
-                {
-                    text += L" - " + Str(v.SsdVendorString);
-                }
-                text += L"\r\n";
+            }
+            else
+            {
+                text += Fmt(L" [%d/%d/%d, %s]", v.PhysicalDriveId, v.ScsiPort, v.ScsiTargetId, v.CommandTypeString.GetString());
+            }
+            if (!v.SsdVendorString.IsEmpty())
+            {
+                text += L" - " + Str(v.SsdVendorString);
             }
             text += L"\r\n";
         }
+        text += L"\r\n";
 
         ViewOptions reportOptions = o;
         reportOptions.rawValues = 0;
         for (int i = 0; i < count; i++)
         {
-            DiskDetails d = Details(i, reportOptions, lang);
+            auto const& v = m->ata.vars[i];
+            DiskDetails d = BuildDetails(v, reportOptions, lang);
             std::wstring health = d.healthText;
             for (auto& c : health)
             {
@@ -1031,8 +1045,7 @@ namespace cdi
                 }
             }
             text += L"\r\n";
-            std::lock_guard lock(m->mutex);
-            text += Dump(m->ata.vars[i], o.hideSerialNumber);
+            text += Dump(v, o.hideSerialNumber);
         }
         return text;
     }

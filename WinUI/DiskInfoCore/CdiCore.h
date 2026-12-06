@@ -3,6 +3,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -149,8 +150,8 @@ namespace cdi
         void SetAtaPassThroughSmart(bool on);
 
         int Count() const;
-        DiskSummary Summary(int index, ViewOptions const& options, Language const& lang) const;
-        DiskDetails Details(int index, ViewOptions const& options, Language const& lang) const;
+        std::vector<DiskSummary> Summaries(ViewOptions const& options, Language const& lang) const;
+        std::optional<DiskDetails> Details(int index, ViewOptions const& options, Language const& lang) const;
         std::wstring Report(ViewOptions const& options, Language const& lang) const;
 
     private:
