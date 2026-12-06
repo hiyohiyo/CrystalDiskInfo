@@ -150,10 +150,12 @@ namespace winrt::DiskInfoWinUI::implementation
 
         Closed([this](auto&&, auto&&)
         {
+            m_closed = true;
             if (m_timer)
             {
                 m_timer.Stop();
             }
+            m_unitTimer.Stop();
             SaveSettings();
         });
 
@@ -491,6 +493,10 @@ namespace winrt::DiskInfoWinUI::implementation
         HideRaidVolumeItem().IsEnabled(!busy);
         CsmiMenu().IsEnabled(!busy);
         AtaPassThroughItem().IsEnabled(!busy);
+        UsbMenu().IsEnabled(!busy);
+        AmdRc2Item().IsEnabled(!busy);
+        MegaRaidItem().IsEnabled(!busy);
+        IntelVrocItem().IsEnabled(!busy);
     }
 
     winrt::fire_and_forget MainWindow::Rescan()
@@ -512,6 +518,10 @@ namespace winrt::DiskInfoWinUI::implementation
         co_await winrt::resume_background();
         engine->Init(options, ini);
         co_await wil::resume_foreground(m_dispatcher);
+        if (m_closed)
+        {
+            co_return;
+        }
         SetBusy(false, L"");
         if (engine->PowerOnUnitPending())
         {
@@ -533,6 +543,10 @@ namespace winrt::DiskInfoWinUI::implementation
         co_await winrt::resume_background();
         engine->Refresh();
         co_await wil::resume_foreground(m_dispatcher);
+        if (m_closed)
+        {
+            co_return;
+        }
         SetBusy(false, L"");
         UpdateDiskList();
         UpdateDetails();
@@ -545,7 +559,7 @@ namespace winrt::DiskInfoWinUI::implementation
         co_await winrt::resume_background();
         bool measured = engine->MeasurePowerOnUnit();
         co_await wil::resume_foreground(m_dispatcher);
-        if (measured)
+        if (measured && !m_closed)
         {
             UpdateDiskList();
             UpdateDetails();
@@ -706,9 +720,13 @@ namespace winrt::DiskInfoWinUI::implementation
             TemperatureText().Text(L"");
             HealthBox().Background(StatusBrush(cdi::Status::Unknown));
             TemperatureBox().Background(StatusBrush(cdi::Status::Unknown));
+            SetToolTip(ModelText(), {});
+            SetToolTip(HealthBox(), {});
+            SetToolTip(TemperatureBox(), {});
             for (auto* field : { &m_firmware, &m_serial, &m_interface, &m_transfer, &m_driveLetter, &m_field1, &m_field2, &m_field3, &m_powerOnCount, &m_powerOnHours, &m_standard, &m_features })
             {
                 field->value.Text(L"");
+                SetToolTip(field->value, {});
             }
             ApplyLanguage();
             return;
@@ -788,6 +806,7 @@ namespace winrt::DiskInfoWinUI::implementation
     // Win32 shell dialogs are used because the WinRT pickers do not work in elevated processes.
     void MainWindow::SaveTextFile()
     {
+        std::wstring text = m_engine->Report(ViewOptions(), m_lang);
         com_ptr<IFileSaveDialog> dialog;
         if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.put()))))
         {
@@ -814,7 +833,6 @@ namespace winrt::DiskInfoWinUI::implementation
         }
 
         // UTF-16 LE with BOM, as written by the MFC version.
-        std::wstring text = m_engine->Report(ViewOptions(), m_lang);
         HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         CoTaskMemFree(path);
         if (file != INVALID_HANDLE_VALUE)

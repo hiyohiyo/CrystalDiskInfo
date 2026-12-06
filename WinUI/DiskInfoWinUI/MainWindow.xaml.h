@@ -94,6 +94,7 @@ namespace winrt::DiskInfoWinUI::implementation
         Microsoft::UI::Xaml::Controls::MenuFlyoutItem m_usbDisableAll{ nullptr };
         cdi::DiskDetails m_details;
         int m_selected = 0;
+        bool m_closed = false;
         bool m_busy = false;
         bool m_admin = false;
     };

@@ -14,6 +14,25 @@ namespace cdi
         using A = CAtaSmart;
         using Info = CAtaSmart::ATA_SMART_INFO;
 
+        // WMI calls run on whichever worker thread handles this operation.
+        class ScopedCom
+        {
+        public:
+            ScopedCom() = default;
+            ScopedCom(ScopedCom const&) = delete;
+            ScopedCom& operator=(ScopedCom const&) = delete;
+            ~ScopedCom()
+            {
+                if (SUCCEEDED(m_result))
+                {
+                    CoUninitialize();
+                }
+            }
+
+        private:
+            HRESULT m_result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        };
+
         std::wstring Str(CString const& s)
         {
             return std::wstring(s.GetString(), s.GetLength());
@@ -589,8 +608,7 @@ namespace cdi
     void Engine::Init(EngineOptions const& o, std::wstring const& ini)
     {
         std::lock_guard lock(m->mutex);
-        // Keep the multithreaded apartment alive for the WMI objects CAtaSmart uses.
-        (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        ScopedCom com;
 
         auto& ata = m->ata;
         m->ini = ini;
@@ -653,12 +671,12 @@ namespace cdi
             {
                 m->powerOnUnitPending = true;
             }
-            v.AlarmTemperature = GetPrivateProfileIntW(L"AlarmTemperature", key, v.IsSsd ? 60 : 50, ini.c_str());
-            v.AlarmHealthStatus = GetPrivateProfileIntW(L"AlarmHealthStatus", key, 1, ini.c_str());
-            v.Threshold05 = static_cast<WORD>(GetPrivateProfileIntW(L"ThreasholdOfCaution05", key, 1, ini.c_str()));
-            v.ThresholdC5 = static_cast<WORD>(GetPrivateProfileIntW(L"ThreasholdOfCautionC5", key, 1, ini.c_str()));
-            v.ThresholdC6 = static_cast<WORD>(GetPrivateProfileIntW(L"ThreasholdOfCautionC6", key, 1, ini.c_str()));
-            v.ThresholdFF = static_cast<WORD>(GetPrivateProfileIntW(L"ThreasholdOfCautionFF", key, 10, ini.c_str()));
+            v.AlarmTemperature = GetPrivateProfileIntFx(L"AlarmTemperature", key, v.IsSsd ? 60 : 50, ini.c_str());
+            v.AlarmHealthStatus = GetPrivateProfileIntFx(L"AlarmHealthStatus", key, 1, ini.c_str());
+            v.Threshold05 = static_cast<WORD>(GetPrivateProfileIntFx(L"ThreasholdOfCaution05", key, 1, ini.c_str()));
+            v.ThresholdC5 = static_cast<WORD>(GetPrivateProfileIntFx(L"ThreasholdOfCautionC5", key, 1, ini.c_str()));
+            v.ThresholdC6 = static_cast<WORD>(GetPrivateProfileIntFx(L"ThreasholdOfCautionC6", key, 1, ini.c_str()));
+            v.ThresholdFF = static_cast<WORD>(GetPrivateProfileIntFx(L"ThreasholdOfCautionFF", key, 10, ini.c_str()));
             v.DiskStatus = ata.CheckDiskStatus(i);
         }
     }
@@ -677,6 +695,7 @@ namespace cdi
             return false;
         }
         m->powerOnUnitPending = false;
+        ScopedCom com;
         auto& ata = m->ata;
         if (!ata.MeasuredTimeUnit())
         {
@@ -695,6 +714,7 @@ namespace cdi
     std::vector<Change> Engine::Refresh()
     {
         std::lock_guard lock(m->mutex);
+        ScopedCom com;
         std::vector<Change> changes;
         for (int i = 0; i < m->ata.vars.GetCount(); i++)
         {
