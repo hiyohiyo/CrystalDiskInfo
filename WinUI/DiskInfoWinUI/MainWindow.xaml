@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="DiskInfoWinUI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="RootGrid" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <MenuBar>
+            <MenuBarItem x:Name="FileMenu" Title="File">
+                <MenuFlyoutItem x:Name="SaveTextItem" Text="Save (text)" Click="OnSaveText" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem x:Name="ExitItem" Text="Exit" Click="OnExit" />
+            </MenuBarItem>
+            <MenuBarItem x:Name="EditMenu" Title="Edit">
+                <MenuFlyoutItem x:Name="CopyItem" Text="Copy" Click="OnCopy">
+                    <MenuFlyoutItem.KeyboardAccelerators>
+                        <KeyboardAccelerator Modifiers="Control" Key="C" />
+                    </MenuFlyoutItem.KeyboardAccelerators>
+                </MenuFlyoutItem>
+            </MenuBarItem>
+            <MenuBarItem x:Name="FunctionMenu" Title="Function">
+                <MenuFlyoutItem x:Name="RefreshItem" Text="Refresh" Click="OnRefresh">
+                    <MenuFlyoutItem.KeyboardAccelerators>
+                        <KeyboardAccelerator Key="F5" />
+                    </MenuFlyoutItem.KeyboardAccelerators>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem x:Name="RescanItem" Text="Rescan" Click="OnRescan">
+                    <MenuFlyoutItem.KeyboardAccelerators>
+                        <KeyboardAccelerator Key="F6" />
+                    </MenuFlyoutItem.KeyboardAccelerators>
+                </MenuFlyoutItem>
+                <MenuFlyoutSubItem x:Name="AutoRefreshMenu" Text="Auto Refresh" />
+                <MenuFlyoutSeparator />
+                <ToggleMenuFlyoutItem x:Name="HideSerialItem" Text="Hide Serial Number" Click="OnOptionChanged" />
+                <MenuFlyoutSubItem x:Name="TemperatureMenu" Text="Temperature Type">
+                    <RadioMenuFlyoutItem x:Name="CelsiusItem" GroupName="Temperature" Text="Celsius (°C)" Click="OnOptionChanged" />
+                    <RadioMenuFlyoutItem x:Name="FahrenheitItem" GroupName="Temperature" Text="Fahrenheit (°F)" Click="OnOptionChanged" />
+                </MenuFlyoutSubItem>
+                <MenuFlyoutSubItem x:Name="AdvancedMenu" Text="Advanced Feature">
+                    <ToggleMenuFlyoutItem x:Name="AdvancedSearchItem" Text="Advanced Disk Search" Click="OnSearchOptionChanged" />
+                    <ToggleMenuFlyoutItem x:Name="AtaPassThroughItem" Text="ATA_PASS_THROUGH" Click="OnAtaPassThroughChanged" />
+                    <MenuFlyoutSubItem x:Name="UsbMenu" Text="USB/IEEE 1394" />
+                    <MenuFlyoutSubItem x:Name="CsmiMenu" Text="Intel/AMD RAID (CSMI)">
+                        <RadioMenuFlyoutItem x:Name="CsmiAutoItem" GroupName="Csmi" Text="Enable (Auto Detection, default)" Click="OnCsmiChanged" />
+                        <RadioMenuFlyoutItem x:Name="CsmiRaidItem" GroupName="Csmi" Text="Enable (Access RAID Disks only)" Click="OnCsmiChanged" />
+                        <RadioMenuFlyoutItem x:Name="CsmiAllItem" GroupName="Csmi" Text="Enable (Access All Disks)" Click="OnCsmiChanged" />
+                        <RadioMenuFlyoutItem x:Name="CsmiDisableItem" GroupName="Csmi" Text="Disable" Click="OnCsmiChanged" />
+                    </MenuFlyoutSubItem>
+                    <ToggleMenuFlyoutItem x:Name="AmdRc2Item" Text="AMD RAIDXpert2 (AMD_RC2t7)" Click="OnRaidOptionChanged" />
+                    <ToggleMenuFlyoutItem x:Name="MegaRaidItem" Text="MegaRAID" Click="OnRaidOptionChanged" />
+                    <ToggleMenuFlyoutItem x:Name="IntelVrocItem" Text="Intel VROC" Click="OnRaidOptionChanged" />
+                    <MenuFlyoutSeparator />
+                    <ToggleMenuFlyoutItem x:Name="HideNoSmartItem" Text="Hide No S.M.A.R.T. Disk" Click="OnSearchOptionChanged" />
+                    <ToggleMenuFlyoutItem x:Name="HideRaidVolumeItem" Text="Hide RAID Volume" Click="OnSearchOptionChanged" />
+                    <MenuFlyoutSeparator />
+                    <ToggleMenuFlyoutItem x:Name="SmartEnglishItem" Text="S.M.A.R.T. in English" Click="OnOptionChanged" />
+                    <MenuFlyoutSubItem x:Name="RawValuesMenu" Text="Raw Values">
+                        <RadioMenuFlyoutItem x:Name="Raw16Item" GroupName="RawValues" Text="16 [HEX]" Click="OnOptionChanged" />
+                        <RadioMenuFlyoutItem x:Name="Raw10Item" GroupName="RawValues" Text="10 [DEC]" Click="OnOptionChanged" />
+                        <RadioMenuFlyoutItem x:Name="Raw2Item" GroupName="RawValues" Text="10 [DEC] - 2byte" Click="OnOptionChanged" />
+                        <RadioMenuFlyoutItem x:Name="Raw1Item" GroupName="RawValues" Text="10 [DEC] - 1byte" Click="OnOptionChanged" />
+                    </MenuFlyoutSubItem>
+                </MenuFlyoutSubItem>
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem x:Name="DiskManagementItem" Text="Open Disk Management" Click="OnDiskManagement" />
+                <MenuFlyoutItem x:Name="DeviceManagerItem" Text="Open Device Manager" Click="OnDeviceManager" />
+            </MenuBarItem>
+            <MenuBarItem x:Name="ThemeMenu" Title="Theme">
+                <RadioMenuFlyoutItem x:Name="ThemeSystemItem" GroupName="Theme" Text="System" Click="OnThemeChanged" />
+                <RadioMenuFlyoutItem x:Name="ThemeLightItem" GroupName="Theme" Text="Light" Click="OnThemeChanged" />
+                <RadioMenuFlyoutItem x:Name="ThemeDarkItem" GroupName="Theme" Text="Dark" Click="OnThemeChanged" />
+            </MenuBarItem>
+            <MenuBarItem x:Name="DiskMenu" Title="Disk" />
+            <MenuBarItem x:Name="HelpMenu" Title="Help">
+                <MenuFlyoutItem x:Name="HelpWebItem" Text="Help [Web]" Click="OnHelpWeb" />
+                <MenuFlyoutItem x:Name="AboutSmartItem" Text="About S.M.A.R.T." Click="OnAboutSmart" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem x:Name="AboutItem" Text="About CrystalDiskInfo" Click="OnAbout" />
+            </MenuBarItem>
+            <MenuBarItem x:Name="LanguageMenu" Title="Language" />
+        </MenuBar>
+
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+            <StackPanel x:Name="DiskStrip" Orientation="Horizontal" Spacing="4" Margin="8,4,8,4" />
+        </ScrollViewer>
+
+        <Grid Grid.Row="2" Margin="12,4,12,8" ColumnSpacing="16" RowSpacing="6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="150" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock x:Name="ModelText" Grid.ColumnSpan="3" HorizontalAlignment="Center" Style="{StaticResource SubtitleTextBlockStyle}" IsTextSelectionEnabled="True" />
+            <StackPanel Grid.Row="1" Grid.RowSpan="2" Spacing="4">
+                <TextBlock x:Name="HealthLabel" Text="Health Status" HorizontalAlignment="Center" />
+                <Border x:Name="HealthBox" CornerRadius="6" Padding="8" MinHeight="64">
+                    <TextBlock x:Name="HealthText" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
+                </Border>
+                <TextBlock x:Name="TemperatureLabel" Text="Temperature" HorizontalAlignment="Center" />
+                <Border x:Name="TemperatureBox" CornerRadius="6" Padding="8">
+                    <TextBlock x:Name="TemperatureText" HorizontalAlignment="Center" FontSize="18" FontWeight="SemiBold" />
+                </Border>
+            </StackPanel>
+            <Grid x:Name="LeftInfo" Grid.Row="1" Grid.Column="1" ColumnSpacing="8" RowSpacing="2" />
+            <Grid x:Name="RightInfo" Grid.Row="1" Grid.Column="2" ColumnSpacing="8" RowSpacing="2" />
+            <Grid x:Name="BottomInfo" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" ColumnSpacing="8" RowSpacing="2" />
+        </Grid>
+
+        <Grid Grid.Row="3" Margin="12,0,12,4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid x:Name="AttributeHeader" Margin="13,4,13,4" />
+            <ListView x:Name="AttributeList" Grid.Row="1" SelectionMode="Single" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="4">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="MinHeight" Value="28" />
+                        <Setter Property="Padding" Value="12,0,12,0" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+            </ListView>
+        </Grid>
+
+        <TextBlock x:Name="StatusText" Grid.Row="4" Margin="12,2,12,6" />
+    </Grid>
+</Window>
