@@ -15,7 +15,7 @@ Not yet ported: graph, alarm/mail/sound alerts, AAM/APM, resident/tray mode, sta
 
 ## Build
 
-Requires Visual Studio 2022 or later with the "Desktop development with C++" and "WinUI application development" (C++ WinUI app development tools) workloads.
+Requires Visual Studio 2022 or later with the "Desktop development with C++" and "WinUI application development" (C++ WinUI app development tools) workloads. In the Visual Studio Installer, also select C++ ATL for the MSVC toolset and target architecture you intend to build. DiskInfoCore requires the ATL headers and libraries.
 
 ```
 cd WinUI
