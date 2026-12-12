@@ -2,7 +2,9 @@
 // All strings are formatted exactly like the MFC dialog (DiskInfoDlgUpdate.cpp / DiskInfoDlgInit.cpp).
 #pragma once
 
+#include <map>
 #include <memory>
+#include <tuple>
 #include <optional>
 #include <string>
 #include <utility>
@@ -34,6 +36,8 @@ namespace cdi
         std::wstring threshold;
         std::wstring raw;
         Status status = Status::Unknown;
+
+        bool operator==(AttributeRow const&) const = default;
     };
 
     struct LabeledValue
@@ -41,6 +45,8 @@ namespace cdi
         std::wstring label;
         std::wstring value;
         std::wstring tooltip;
+
+        bool operator==(LabeledValue const&) const = default;
     };
 
     struct DiskSummary
@@ -51,6 +57,8 @@ namespace cdi
         std::wstring driveLetters;
         Status status = Status::Unknown;
         Status temperatureStatus = Status::Unknown;
+
+        bool operator==(DiskSummary const&) const = default;
     };
 
     struct DiskDetails
@@ -62,7 +70,7 @@ namespace cdi
         std::wstring interfaceName;
         std::wstring transferMode;
         std::wstring driveMap;
-        std::wstring driveMapTooltip;
+        unsigned long driveLetterMap = 0;
         std::wstring standard;
         std::wstring features;
         std::wstring featuresTooltip;
@@ -82,7 +90,12 @@ namespace cdi
         bool showWorst = true;
         bool showThreshold = true;
         std::vector<AttributeRow> attributes;
+
+        bool operator==(DiskDetails const&) const = default;
     };
+
+    // Queries mounted volumes. Call off the UI thread without holding the engine lock.
+    std::wstring LogicalDriveInfo(unsigned long driveLetterMap);
 
     struct ViewOptions
     {
@@ -119,6 +132,7 @@ namespace cdi
         // dir must end with a path separator; name is the file name without ".lang".
         void Load(std::wstring const& dir, std::wstring const& name);
         std::wstring Get(wchar_t const* section, wchar_t const* key, bool english = false) const;
+        std::wstring AttributeName(wchar_t const* section, std::wstring const& id, bool english) const;
         std::wstring const& Name() const { return m_name; }
         std::wstring const& Path() const { return m_path; }
         std::wstring const& DefaultPath() const { return m_defaultPath; }
@@ -127,6 +141,9 @@ namespace cdi
         static std::vector<std::pair<std::wstring, std::wstring>> List(std::wstring const& dir);
 
     private:
+        // Each worker receives its own language snapshot. Reloading invalidates both caches.
+        using Key = std::tuple<std::wstring, std::wstring, bool>;
+        mutable std::map<Key, std::wstring> m_strings, m_attributes;
         std::wstring m_name;
         std::wstring m_path;
         std::wstring m_defaultPath;

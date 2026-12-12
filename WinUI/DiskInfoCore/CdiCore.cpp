@@ -91,20 +91,6 @@ namespace cdi
             return lang.Get(section.GetString(), id.c_str());
         }
 
-        // Attribute name lookup used by CDiskInfoDlg::UpdateListCtrl.
-        std::wstring AttributeName(Language const& lang, CString const& section, std::wstring const& id, bool english, std::wstring const& vendorSpecific)
-        {
-            wchar_t buffer[256]{};
-            GetPrivateProfileStringW(section, id.c_str(), english ? vendorSpecific.c_str() : L"", buffer, 256, lang.DefaultPath().c_str());
-            if (english)
-            {
-                return buffer;
-            }
-            std::wstring en = buffer;
-            GetPrivateProfileStringW(section, id.c_str(), en.empty() ? vendorSpecific.c_str() : en.c_str(), buffer, 256, lang.Path().c_str());
-            return buffer;
-        }
-
         bool InStandardRange(BYTE id, bool include16)
         {
             return (0x01 <= id && id <= 0x0D) || (include16 && id == 0x16)
@@ -380,42 +366,6 @@ namespace cdi
             return result;
         }
 
-        // CDiskInfoDlg::GetLogicalDriveInfo (long form)
-        std::wstring LogicalDriveInfo(Info const& v)
-        {
-            std::wstring result;
-            for (int j = 0; j < 26; j++)
-            {
-                if (!(v.DriveLetterMap & (1 << j)))
-                {
-                    continue;
-                }
-                wchar_t letter = static_cast<wchar_t>(L'A' + j);
-                std::wstring root = Fmt(L"%c:%c", letter, kSep);
-                ULARGE_INTEGER freeToCaller{}, total{}, totalFree{};
-                wchar_t volumeName[256]{};
-                GetDiskFreeSpaceExW(root.c_str(), &freeToCaller, &total, &totalFree);
-                GetVolumeInformationW(root.c_str(), volumeName, 256, nullptr, nullptr, nullptr, nullptr, 0);
-                if (total.QuadPart == 0)
-                {
-                    result += Fmt(L"%c: %s\r\n", letter, volumeName);
-                }
-                else if (totalFree.QuadPart < total.QuadPart)
-                {
-                    result += Fmt(L"%c: %s [%.1f/%.1f GB (%.1f %%)]\r\n", letter, volumeName,
-                        totalFree.QuadPart / 1024 / 1024 / 1024.0, total.QuadPart / 1024 / 1024 / 1024.0,
-                        static_cast<double>(totalFree.QuadPart) / static_cast<double>(total.QuadPart) * 100);
-                }
-                else
-                {
-                    result += Fmt(L"%c: %s [%.1f/%.1f GB]\r\n", letter, volumeName,
-                        totalFree.QuadPart / 1024 / 1024 / 1024.0, total.QuadPart / 1024 / 1024 / 1024.0);
-                }
-            }
-            TrimRight(result);
-            return result;
-        }
-
         std::wstring SizeTooltip(int gb)
         {
             if (gb > 1024 * 1024)
@@ -446,6 +396,42 @@ namespace cdi
         {
             return std::wstring(static_cast<size_t>(serial.GetLength()), L'*');
         }
+    }
+
+    // CDiskInfoDlg::GetLogicalDriveInfo (long form)
+    std::wstring LogicalDriveInfo(unsigned long driveLetterMap)
+    {
+        std::wstring result;
+        for (int j = 0; j < 26; j++)
+        {
+            if (!(driveLetterMap & (1 << j)))
+            {
+                continue;
+            }
+            wchar_t letter = static_cast<wchar_t>(L'A' + j);
+            std::wstring root = Fmt(L"%c:%c", letter, kSep);
+            ULARGE_INTEGER freeToCaller{}, total{}, totalFree{};
+            wchar_t volumeName[256]{};
+            GetDiskFreeSpaceExW(root.c_str(), &freeToCaller, &total, &totalFree);
+            GetVolumeInformationW(root.c_str(), volumeName, 256, nullptr, nullptr, nullptr, nullptr, 0);
+            if (total.QuadPart == 0)
+            {
+                result += Fmt(L"%c: %s\r\n", letter, volumeName);
+            }
+            else if (totalFree.QuadPart < total.QuadPart)
+            {
+                result += Fmt(L"%c: %s [%.1f/%.1f GB (%.1f %%)]\r\n", letter, volumeName,
+                    totalFree.QuadPart / 1024 / 1024 / 1024.0, total.QuadPart / 1024 / 1024 / 1024.0,
+                    static_cast<double>(totalFree.QuadPart) / static_cast<double>(total.QuadPart) * 100);
+            }
+            else
+            {
+                result += Fmt(L"%c: %s [%.1f/%.1f GB]\r\n", letter, volumeName,
+                    totalFree.QuadPart / 1024 / 1024 / 1024.0, total.QuadPart / 1024 / 1024 / 1024.0);
+            }
+        }
+        TrimRight(result);
+        return result;
     }
 
     std::wstring StatusText(Status status, Language const& lang)
@@ -516,6 +502,8 @@ namespace cdi
 
     void Language::Load(std::wstring const& dir, std::wstring const& name)
     {
+        m_strings.clear();
+        m_attributes.clear();
         m_defaultPath = dir + L"English.lang";
         m_name = name;
         m_path = dir + name + L".lang";
@@ -528,17 +516,40 @@ namespace cdi
 
     std::wstring Language::Get(wchar_t const* section, wchar_t const* key, bool english) const
     {
-        wchar_t buffer[512]{};
-        if (!english)
+        auto [it, inserted] = m_strings.try_emplace(Key{ section, key, english });
+        if (inserted)
         {
-            GetPrivateProfileStringW(section, key, L"", buffer, 512, m_path.c_str());
-            if (buffer[0])
+            wchar_t buffer[512]{};
+            if (!english && m_path != m_defaultPath)
             {
-                return buffer;
+                GetPrivateProfileStringW(section, key, L"", buffer, 512, m_path.c_str());
             }
+            if (!buffer[0])
+            {
+                GetPrivateProfileStringW(section, key, L"", buffer, 512, m_defaultPath.c_str());
+            }
+            it->second = buffer;
         }
-        GetPrivateProfileStringW(section, key, L"", buffer, 512, m_defaultPath.c_str());
-        return buffer;
+        return it->second;
+    }
+
+    std::wstring Language::AttributeName(wchar_t const* section, std::wstring const& id, bool english) const
+    {
+        auto [it, inserted] = m_attributes.try_emplace(Key{ section, id, english });
+        if (inserted)
+        {
+            // Preserve the MFC fallback order, including explicitly empty translations.
+            auto vendor = Get(L"Smart", L"VENDOR_SPECIFIC", english);
+            wchar_t buffer[256]{};
+            GetPrivateProfileStringW(section, id.c_str(), english ? vendor.c_str() : L"", buffer, 256, m_defaultPath.c_str());
+            if (!english)
+            {
+                std::wstring fallback = buffer[0] ? buffer : vendor;
+                GetPrivateProfileStringW(section, id.c_str(), fallback.c_str(), buffer, 256, m_path.c_str());
+            }
+            it->second = buffer;
+        }
+        return it->second;
     }
 
     std::vector<std::pair<std::wstring, std::wstring>> Language::List(std::wstring const& dir)
@@ -716,6 +727,7 @@ namespace cdi
         std::lock_guard lock(m->mutex);
         ScopedCom com;
         std::vector<Change> changes;
+        changes.reserve(m->ata.vars.GetCount());
         for (int i = 0; i < m->ata.vars.GetCount(); i++)
         {
             switch (m->ata.UpdateSmartInfo(i))
@@ -791,7 +803,7 @@ namespace cdi
         TrimRight(d.temperatureTooltip);
 
         d.driveMap = Str(v.DriveMap);
-        d.driveMapTooltip = LogicalDriveInfo(v);
+        d.driveLetterMap = v.DriveLetterMap;
         d.serialNumber = o.hideSerialNumber ? Mask(v.SerialNumber) : Str(v.SerialNumber);
         d.firmware = Str(v.FirmwareRev);
 
@@ -915,7 +927,6 @@ namespace cdi
             d.showWorst = d.showThreshold = false;
         }
 
-        std::wstring vendorSpecific = lang.Get(L"Smart", L"VENDOR_SPECIFIC", o.smartEnglish);
         for (DWORD j = 0; j < v.AttributeCount; j++)
         {
             auto const& a = v.Attribute[j];
@@ -926,7 +937,7 @@ namespace cdi
             AttributeRow row;
             row.status = AttributeStatus(v, j);
             row.id = Fmt(L"%02X", a.Id);
-            row.name = AttributeName(lang, v.SmartKeyName, row.id, o.smartEnglish, vendorSpecific);
+            row.name = lang.AttributeName(v.SmartKeyName.GetString(), row.id, o.smartEnglish);
             if (v.DiskVendorId == A::SSD_VENDOR_NVME || v.DiskVendorId == A::SSD_VENDOR_INDILINX)
             {
                 row.current = row.worst = row.threshold = L"---";
@@ -967,6 +978,7 @@ namespace cdi
         text += L"                                Crystal Dew World: https://crystalmark.info/\r\n";
         text += L"----------------------------------------------------------------------------\r\n\r\n";
 
+        ScopedCom com;
         CString osFullName, osName, osVersion, osArchitecture;
         GetOsName(osFullName, osName, osVersion, osArchitecture);
         SYSTEMTIME st{};

@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <algorithm>
 #include "MainWindow.xaml.h"
 #if __has_include("MainWindow.g.cpp")
 #include "MainWindow.g.cpp"
@@ -497,6 +498,17 @@ namespace winrt::DiskInfoWinUI::implementation
         AmdRc2Item().IsEnabled(!busy);
         MegaRaidItem().IsEnabled(!busy);
         IntelVrocItem().IsEnabled(!busy);
+        if (!busy && m_measurePending)
+        {
+            m_measurePending = false;
+            m_dispatcher.TryEnqueue([weak = get_weak()]
+            {
+                if (auto self = weak.get(); self && !self->m_closed)
+                {
+                    self->MeasurePowerOnUnit();
+                }
+            });
+        }
     }
 
     winrt::fire_and_forget MainWindow::Rescan()
@@ -508,6 +520,8 @@ namespace winrt::DiskInfoWinUI::implementation
         auto strong = get_strong();
         SetBusy(true, m_lang.Get(L"Message", L"DETECT_DISK"));
         m_unitTimer.Stop();
+        m_measurePending = false;
+        ++m_volumeRequest;
         cdi::EngineOptions options;
         options.advancedDiskSearch = m_settings.advancedDiskSearch;
         options.hideNoSmartDisk = m_settings.hideNoSmartDisk;
@@ -541,25 +555,49 @@ namespace winrt::DiskInfoWinUI::implementation
         SetBusy(true, L"");
         auto engine = m_engine;
         co_await winrt::resume_background();
-        engine->Refresh();
+        auto changes = engine->Refresh();
         co_await wil::resume_foreground(m_dispatcher);
         if (m_closed)
         {
             co_return;
         }
         SetBusy(false, L"");
-        UpdateDiskList();
-        UpdateDetails();
+        // A selection or settings change during I/O overrides the SMART change hints.
+        bool const dirty = m_viewDirty || changes.size() != m_summaries.size();
+        if (dirty || std::any_of(changes.begin(), changes.end(), [](auto c) { return c != cdi::Change::None; }))
+        {
+            UpdateDiskList();
+        }
+        if (dirty || (m_selected < static_cast<int>(changes.size()) && changes[m_selected] != cdi::Change::None))
+        {
+            UpdateDetails();
+        }
+        else
+        {
+            // File system usage can change independently of SMART.
+            UpdateVolumeTooltip();
+        }
     }
 
     winrt::fire_and_forget MainWindow::MeasurePowerOnUnit()
     {
+        if (m_busy)
+        {
+            m_measurePending = true;
+            co_return;
+        }
+        SetBusy(true, L"");
         auto strong = get_strong();
         auto engine = m_engine;
         co_await winrt::resume_background();
         bool measured = engine->MeasurePowerOnUnit();
         co_await wil::resume_foreground(m_dispatcher);
-        if (measured && !m_closed)
+        if (m_closed)
+        {
+            co_return;
+        }
+        SetBusy(false, L"");
+        if (measured || m_viewDirty)
         {
             UpdateDiskList();
             UpdateDetails();
@@ -572,12 +610,34 @@ namespace winrt::DiskInfoWinUI::implementation
         {
             return;
         }
-        auto const summaries = m_engine->Summaries(ViewOptions(), m_lang);
+        auto summaries = m_engine->Summaries(ViewOptions(), m_lang);
         int const count = static_cast<int>(summaries.size());
         if (m_selected >= count)
         {
             m_selected = 0;
         }
+        // The model and letters determine the menu labels and button identities.
+        if (count && std::equal(summaries.begin(), summaries.end(), m_summaries.begin(), m_summaries.end(),
+            [](auto const& a, auto const& b) { return a.model == b.model && a.driveLetters == b.driveLetters; }))
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                auto const& summary = summaries[i];
+                if (summary == m_summaries[i])
+                {
+                    continue;
+                }
+                auto const& tile = m_tiles[i];
+                tile.dot.Fill(StatusBrush(summary.status));
+                tile.status.Text(hstring(summary.statusText));
+                tile.temperature.Text(hstring(summary.temperature));
+                tile.temperature.Foreground(StatusBrush(summary.temperatureStatus));
+            }
+            m_summaries = std::move(summaries);
+            return;
+        }
+
+        m_tiles.clear();
         DiskStrip().Children().Clear();
         DiskMenu().Items().Clear();
         for (int i = 0; i < count; i++)
@@ -595,6 +655,7 @@ namespace winrt::DiskInfoWinUI::implementation
             TextBlock temperature;
             temperature.Text(hstring(summary.temperature));
             temperature.Foreground(StatusBrush(summary.temperatureStatus));
+            m_tiles.push_back({ dot, status, temperature });
             TextBlock letters;
             letters.Text(hstring(summary.driveLetters));
             letters.Opacity(0.75);
@@ -624,6 +685,7 @@ namespace winrt::DiskInfoWinUI::implementation
             item.Click([this, i](auto&&, auto&&) { SelectDisk(i); });
             DiskMenu().Items().Append(item);
         }
+        m_summaries = std::move(summaries);
         if (count == 0)
         {
             MenuFlyoutItem none;
@@ -707,13 +769,17 @@ namespace winrt::DiskInfoWinUI::implementation
     {
         if (m_busy)
         {
+            m_viewDirty = true;
             return;
         }
-        AttributeList().Items().Clear();
-        AttributeHeader().Children().Clear();
+        m_viewDirty = false;
         auto details = m_engine->Details(m_selected, ViewOptions(), m_lang);
         if (!details)
         {
+            ++m_volumeRequest;
+            AttributeList().Items().Clear();
+            AttributeHeader().Children().Clear();
+            m_headerLanguage.clear();
             m_details = {};
             ModelText().Text(hstring(m_lang.Get(L"Message", L"DISK_NOT_FOUND")));
             HealthText().Text(L"");
@@ -732,6 +798,15 @@ namespace winrt::DiskInfoWinUI::implementation
             return;
         }
 
+        bool const layoutChanged = m_headerLanguage != m_lang.Name() ||
+            m_details.showCurrent != details->showCurrent || m_details.showWorst != details->showWorst ||
+            m_details.showThreshold != details->showThreshold || !AttributeHeader().Children().Size();
+        if (!layoutChanged && *details == m_details)
+        {
+            UpdateVolumeTooltip();
+            return;
+        }
+        auto previous = std::move(m_details);
         m_details = std::move(*details);
         auto const& d = m_details;
         ModelText().Text(hstring(d.modelCapacity));
@@ -754,7 +829,12 @@ namespace winrt::DiskInfoWinUI::implementation
         set(m_serial, d.serialNumber);
         set(m_interface, d.interfaceName);
         set(m_transfer, d.transferMode);
-        set(m_driveLetter, d.driveMap, d.driveMapTooltip);
+        m_driveLetter.value.Text(hstring(d.driveMap));
+        if (previous.driveLetterMap != d.driveLetterMap)
+        {
+            SetToolTip(m_driveLetter.value, {});
+        }
+        UpdateVolumeTooltip();
         set(m_powerOnCount, d.powerOnCount);
         set(m_powerOnHours, d.powerOnHours, d.powerOnHoursTooltip);
         set(m_standard, d.standard);
@@ -765,17 +845,55 @@ namespace winrt::DiskInfoWinUI::implementation
             set(*field, value->value, value->tooltip);
         }
 
-        cdi::AttributeRow header;
-        header.id = m_lang.Get(L"Dialog", L"LIST_ID");
-        header.name = m_lang.Get(L"Dialog", L"LIST_ATTRIBUTE_NAME");
-        header.current = m_lang.Get(L"Dialog", L"LIST_CURRENT");
-        header.worst = m_lang.Get(L"Dialog", L"LIST_WORST");
-        header.threshold = m_lang.Get(L"Dialog", L"LIST_THRESHOLD");
-        header.raw = m_lang.Get(L"Dialog", L"LIST_RAW_VALUES");
-        AttributeHeader().Children().Append(MakeAttributeRow(header, true));
-        for (auto const& row : d.attributes)
+        auto items = AttributeList().Items();
+        if (layoutChanged)
         {
-            AttributeList().Items().Append(MakeAttributeRow(row, false));
+            items.Clear();
+            AttributeHeader().Children().Clear();
+            m_headerLanguage = m_lang.Name();
+            cdi::AttributeRow header;
+            header.id = m_lang.Get(L"Dialog", L"LIST_ID");
+            header.name = m_lang.Get(L"Dialog", L"LIST_ATTRIBUTE_NAME");
+            header.current = m_lang.Get(L"Dialog", L"LIST_CURRENT");
+            header.worst = m_lang.Get(L"Dialog", L"LIST_WORST");
+            header.threshold = m_lang.Get(L"Dialog", L"LIST_THRESHOLD");
+            header.raw = m_lang.Get(L"Dialog", L"LIST_RAW_VALUES");
+            AttributeHeader().Children().Append(MakeAttributeRow(header, true));
+        }
+        for (uint32_t i = 0; i < d.attributes.size(); ++i)
+        {
+            auto const& row = d.attributes[i];
+            if (i >= items.Size())
+            {
+                items.Append(MakeAttributeRow(row, false));
+            }
+            else if (row != previous.attributes[i])
+            {
+                items.SetAt(i, MakeAttributeRow(row, false));
+            }
+        }
+        while (items.Size() > d.attributes.size())
+        {
+            items.RemoveAtEnd();
+        }
+    }
+
+    winrt::fire_and_forget MainWindow::UpdateVolumeTooltip()
+    {
+        auto const request = ++m_volumeRequest;
+        auto const letters = m_details.driveLetterMap;
+        if (!letters)
+        {
+            co_return;
+        }
+        auto strong = get_strong();
+        auto dispatcher = m_dispatcher;
+        co_await winrt::resume_background();
+        auto text = cdi::LogicalDriveInfo(letters);
+        co_await wil::resume_foreground(dispatcher);
+        if (!m_closed && request == m_volumeRequest)
+        {
+            SetToolTip(m_driveLetter.value, text);
         }
     }
 
@@ -806,7 +924,6 @@ namespace winrt::DiskInfoWinUI::implementation
     // Win32 shell dialogs are used because the WinRT pickers do not work in elevated processes.
     void MainWindow::SaveTextFile()
     {
-        std::wstring text = m_engine->Report(ViewOptions(), m_lang);
         com_ptr<IFileSaveDialog> dialog;
         if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.put()))))
         {
@@ -822,7 +939,12 @@ namespace winrt::DiskInfoWinUI::implementation
         dialog->SetFileName(name);
 
         com_ptr<IShellItem> item;
-        if (FAILED(dialog->Show(WindowHandle())) || FAILED(dialog->GetResult(item.put())))
+        // The modal dialog pumps dispatcher timers. Keep a refresh from taking
+        // ownership of the engine between choosing the file and exporting it.
+        SetBusy(true, L"");
+        auto const result = dialog->Show(WindowHandle());
+        SetBusy(false, L"");
+        if (FAILED(result) || FAILED(dialog->GetResult(item.put())))
         {
             return;
         }
@@ -832,17 +954,9 @@ namespace winrt::DiskInfoWinUI::implementation
             return;
         }
 
-        // UTF-16 LE with BOM, as written by the MFC version.
-        HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        std::wstring destination(path);
         CoTaskMemFree(path);
-        if (file != INVALID_HANDLE_VALUE)
-        {
-            WORD bom = 0xFEFF;
-            DWORD written = 0;
-            WriteFile(file, &bom, sizeof(bom), &written, nullptr);
-            WriteFile(file, text.data(), static_cast<DWORD>(text.size() * sizeof(wchar_t)), &written, nullptr);
-            CloseHandle(file);
-        }
+        ExportReport(std::move(destination));
     }
 
     void MainWindow::OnSaveText(IInspectable const&, RoutedEventArgs const&)
@@ -852,11 +966,57 @@ namespace winrt::DiskInfoWinUI::implementation
 
     void MainWindow::OnCopy(IInspectable const&, RoutedEventArgs const&)
     {
+        ExportReport({});
+    }
+
+    winrt::fire_and_forget MainWindow::ExportReport(std::wstring path)
+    {
+        if (m_closed || m_busy)
+        {
+            co_return;
+        }
+        auto strong = get_strong();
+        auto dispatcher = m_dispatcher;
+        auto engine = m_engine;
+        auto options = ViewOptions();
+        auto language = m_lang;
+        SetBusy(true, L"");
+        co_await winrt::resume_background();
+        auto text = engine->Report(options, language);
+        if (!path.empty())
+        {
+            // UTF-16 LE with BOM, as written by the MFC version.
+            HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file != INVALID_HANDLE_VALUE)
+            {
+                WORD bom = 0xFEFF;
+                DWORD written = 0;
+                WriteFile(file, &bom, sizeof(bom), &written, nullptr);
+                WriteFile(file, text.data(), static_cast<DWORD>(text.size() * sizeof(wchar_t)), &written, nullptr);
+                CloseHandle(file);
+            }
+        }
+
+        co_await wil::resume_foreground(dispatcher);
+        if (m_closed)
+        {
+            co_return;
+        }
+        SetBusy(false, L"");
+        if (m_viewDirty)
+        {
+            UpdateDiskList();
+            UpdateDetails();
+        }
+        if (!path.empty())
+        {
+            co_return;
+        }
         Windows::ApplicationModel::DataTransfer::DataPackage package;
-        package.SetText(hstring(m_engine->Report(ViewOptions(), m_lang)));
-        Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
+        package.SetText(hstring(text));
         try
         {
+            Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
             Windows::ApplicationModel::DataTransfer::Clipboard::Flush();
         }
         catch (hresult_error const&)

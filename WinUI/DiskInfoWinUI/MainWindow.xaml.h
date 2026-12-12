@@ -36,6 +36,12 @@ namespace winrt::DiskInfoWinUI::implementation
             Microsoft::UI::Xaml::Controls::TextBlock value{ nullptr };
         };
 
+        struct DiskTile
+        {
+            Microsoft::UI::Xaml::Shapes::Ellipse dot;
+            Microsoft::UI::Xaml::Controls::TextBlock status, temperature;
+        };
+
         struct Settings
         {
             std::wstring language;
@@ -73,6 +79,8 @@ namespace winrt::DiskInfoWinUI::implementation
         void SelectDisk(int index);
         void SetBusy(bool busy, std::wstring const& status);
         void SaveTextFile();
+        winrt::fire_and_forget ExportReport(std::wstring path);
+        winrt::fire_and_forget UpdateVolumeTooltip();
         winrt::fire_and_forget ShowMessage(std::wstring text);
         std::wstring Menu(wchar_t const* key, wchar_t const* fallback) const;
         cdi::ViewOptions ViewOptions() const;
@@ -92,7 +100,13 @@ namespace winrt::DiskInfoWinUI::implementation
         std::vector<Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem> m_usbItems;
         Microsoft::UI::Xaml::Controls::MenuFlyoutItem m_usbEnableAll{ nullptr };
         Microsoft::UI::Xaml::Controls::MenuFlyoutItem m_usbDisableAll{ nullptr };
+        std::vector<DiskTile> m_tiles;
+        std::vector<cdi::DiskSummary> m_summaries;
         cdi::DiskDetails m_details;
+        std::wstring m_headerLanguage;
+        uint64_t m_volumeRequest = 0;
+        bool m_viewDirty = false;
+        bool m_measurePending = false;
         int m_selected = 0;
         bool m_closed = false;
         bool m_busy = false;
