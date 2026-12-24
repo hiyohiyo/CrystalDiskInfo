@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include <windows.h>
 #include <tchar.h>
+#include <limits.h>
 
 #include "stb_image.h"
 #include "stb_image_write.h"
@@ -86,16 +87,25 @@ public:
 			return FALSE;
 		}			
 
-		DWORD size = GetFileSize(hFile, NULL);
+		DWORD high = 0;
+		DWORD size = GetFileSize(hFile, &high);
+		if (high != 0 || size < 8 || size > INT_MAX)
+		{
+			CloseHandle(hFile);
+			return FALSE;
+		}
+
 		BYTE* buf = (BYTE*)malloc(size);
 
 		DWORD read = 0;
-		if (ReadFile(hFile, buf, size, &read, NULL) == FALSE || read != size)
+		if (!buf || ReadFile(hFile, buf, size, &read, NULL) == FALSE || read != size)
 		{
 			free(buf);
 			CloseHandle(hFile);
 			return FALSE;
 		}
+
+		CloseHandle(hFile);
 
 		BOOL result = FALSE;
 
@@ -382,19 +392,36 @@ private:
 		return TRUE;
 	}
 
-	BOOL LoadBMP(BYTE* data, int)
+	BOOL LoadBMP(BYTE* data, int size)
 	{
-		BITMAPFILEHEADER* bf = (BITMAPFILEHEADER*)data;
-		BITMAPINFOHEADER* bi = (BITMAPINFOHEADER*)(data + sizeof(BITMAPFILEHEADER));
+		const DWORD headerSize = sizeof(BITMAPFILEHEADER);
+		if (size < (int)(headerSize + sizeof(BITMAPINFOHEADER))) return FALSE;
 
-		BYTE* src = data + bf->bfOffBits;
+		BITMAPFILEHEADER bf;
+		BITMAPINFOHEADER bi;
+		memcpy(&bf, data, sizeof(bf));
+		memcpy(&bi, data + headerSize, sizeof(bi));
+		if (bi.biSize < sizeof(bi) || bi.biSize > (DWORD)size - headerSize ||
+			bf.bfOffBits < headerSize + bi.biSize || bf.bfOffBits > (DWORD)size ||
+			bi.biPlanes != 1 || bi.biBitCount != 24 || bi.biCompression != BI_RGB ||
+			bi.biWidth <= 0 || bi.biHeight == 0 || bi.biHeight == LONG_MIN)
+		{
+			return FALSE;
+		}
 
-		Create(bi->biWidth, abs(bi->biHeight), 32);
+		const int height = bi.biHeight < 0 ? -bi.biHeight : bi.biHeight;
+		// Create and row addressing use signed int byte counts.
+		if (bi.biWidth > INT_MAX / 4 / height) return FALSE;
+		const int stride = (bi.biWidth * 3 + 3) & ~3;
+		if (stride > (size - (int)bf.bfOffBits) / height) return FALSE;
+		if (!Create(bi.biWidth, height, 32)) return FALSE;
 
+		const BYTE* src = data + bf.bfOffBits;
 		for (int y = 0; y < m_height; y++)
 		{
 			BYTE* d = m_bits + y * m_pitch;
-			BYTE* s = src + (m_height - 1 - y) * ((m_width * 3 + 3) & ~3);
+			const int row = bi.biHeight < 0 ? y : height - 1 - y;
+			const BYTE* s = src + row * stride;
 
 			for (int x = 0; x < m_width; x++)
 			{

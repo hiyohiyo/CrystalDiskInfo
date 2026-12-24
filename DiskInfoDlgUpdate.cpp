@@ -64,6 +64,14 @@ void CDiskInfoDlg::Refresh(DWORD flagForceUpdate)
 	}
 }
 
+static LONG WriteGadgetString(HKEY key, LPCTSTR name, const CString& value)
+{
+	const DWORD length = (DWORD)value.GetLength();
+	if (length >= MAXDWORD / sizeof(TCHAR)) return ERROR_INVALID_DATA;
+	return RegSetValueEx(key, name, 0, REG_SZ, (const BYTE*)value.GetString(),
+		(length + 1) * sizeof(TCHAR));
+}
+
 void CDiskInfoDlg::UpdateShareInfo()
 {
 	if (!m_bGadget || m_Ata.vars.GetCount() == 0)
@@ -105,17 +113,13 @@ void CDiskInfoDlg::UpdateShareInfo()
 		}
 
 		key.Format(_T("Disk%d"), i);
-		wsprintf(str, m_Ata.vars[i].ModelSerial);
-		RegSetValueEx(hKey, key, 0, REG_SZ,
-			(CONST BYTE*)&str, (DWORD)(_tcslen(str) + 1) * sizeof_TCHAR);
-
-
-		wsprintf(str, m_Ata.vars[i].DriveMap);
-		RegSetValueEx(hSubKey, _T("DriveLetter"), 0, REG_SZ,
-			(CONST BYTE*)&str, (DWORD)(_tcslen(str) + 1) * sizeof_TCHAR);
-		wsprintf(str, m_Ata.vars[i].Model);
-		RegSetValueEx(hSubKey, _T("Model"), 0, REG_SZ,
-			(CONST BYTE*)&str, (DWORD)(_tcslen(str) + 1) * sizeof_TCHAR);
+		if (WriteGadgetString(hKey, key, m_Ata.vars[i].ModelSerial) != ERROR_SUCCESS ||
+			WriteGadgetString(hSubKey, _T("DriveLetter"), m_Ata.vars[i].DriveMap) != ERROR_SUCCESS ||
+			WriteGadgetString(hSubKey, _T("Model"), m_Ata.vars[i].Model) != ERROR_SUCCESS)
+		{
+			RegCloseKey(hSubKey);
+			continue;
+		}
 
 		if (m_Ata.vars[i].TotalDiskSize >= 1000)
 		{

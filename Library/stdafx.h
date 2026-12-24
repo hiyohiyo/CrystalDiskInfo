@@ -147,8 +147,8 @@
 	#endif
 #endif
 
-#define PRODUCT_VERSION				L"9.9.5"
-#define PRODUCT_RELEASE				L"2026/11/15"
+#define PRODUCT_VERSION				L"9.9.6"
+#define PRODUCT_RELEASE				L"2026/12/24"
 #define PRODUCT_COPY_YEAR			L"2008-2026"
 #define PRODUCT_LICENSE				L"MIT License"
 

@@ -247,6 +247,29 @@ void CDialogFx::SetClientSize(int sizeX, int sizeY, double zoomRatio)
 	}
 }
 
+static BOOL CreateBackgroundSurface(CDC& dc, CBitmap& bitmap, CDC* pWndDC, int w, int h, BOOL useDIB)
+{
+	if (dc.GetSafeHdc()) { dc.DeleteDC(); }
+	if (bitmap.GetSafeHandle()) { bitmap.DeleteObject(); }
+	if (w <= 0 || h <= 0 || w > INT_MAX / 4 / h) { return FALSE; }
+
+	if (useDIB)
+	{
+		CImage dib;
+		if (!dib.Create(w, h, 32)) { return FALSE; }
+		bitmap.Attach(dib.Detach());
+	}
+	else if (!bitmap.CreateCompatibleBitmap(pWndDC, w, h))
+	{
+		return FALSE;
+	}
+
+	if (dc.CreateCompatibleDC(pWndDC) && dc.SelectObject(&bitmap)) { return TRUE; }
+	if (dc.GetSafeHdc()) { dc.DeleteDC(); }
+	bitmap.DeleteObject();
+	return FALSE;
+}
+
 void CDialogFx::UpdateBackground(BOOL resize, BOOL bDarkMode)
 {
 	BOOL result = FALSE;
@@ -264,20 +287,15 @@ void CDialogFx::UpdateBackground(BOOL resize, BOOL bDarkMode)
 	if (resize) { m_ZoomRatio = ratio; }
 #endif
 
-	HDC hScreenDC = ::GetDC(NULL); // get desktop DC
-	if(!m_hPal && GetDeviceCaps(hScreenDC, RASTERCAPS) & RC_PALETTE)
+	CDC* pWndDC = GetDC();
+	if (!pWndDC) { return; }
+	if (!m_hPal && (pWndDC->GetDeviceCaps(RASTERCAPS) & RC_PALETTE))
 	{
-		m_hPal = CreateHalftonePalette(hScreenDC);
+		m_hPal = CreateHalftonePalette(pWndDC->GetSafeHdc());
 	}
-	DeleteDC(hScreenDC); // delete it after use
 
 	if (result)
 	{
-		m_bBkImage = TRUE;
-		CBitmap	baseBitmap;
-		CDC		baseDC;
-		CDC* pWndDC = GetDC();
-
 #if _MSC_VER > 1310
 		int w = (int)(m_ZoomRatio / 3.0 * srcBitmap.GetWidth());
 		int h = (int)(m_ZoomRatio / 3.0 * srcBitmap.GetHeight());
@@ -293,69 +311,65 @@ void CDialogFx::UpdateBackground(BOOL resize, BOOL bDarkMode)
 			pWndDC->RealizePalette();
 			pWndDC->SetStretchBltMode(HALFTONE);
 		}
-		baseBitmap.CreateCompatibleBitmap(pWndDC, orgw, orgh);
-		baseDC.CreateCompatibleDC(pWndDC);
-		if(m_hPal && baseDC.GetDeviceCaps(RASTERCAPS) & RC_PALETTE)
+		if (CreateBackgroundSurface(m_BkDC, m_BkBitmap, pWndDC, w, h, FALSE))
 		{
-			SelectPalette( baseDC.GetSafeHdc(), m_hPal, FALSE );
-			baseDC.RealizePalette();
-			baseDC.SetStretchBltMode(HALFTONE);
+			CBitmap baseBitmap;
+			CDC baseDC;
+			if (CreateBackgroundSurface(baseDC, baseBitmap, pWndDC, orgw, orgh, FALSE))
+			{
+				if (m_hPal && (baseDC.GetDeviceCaps(RASTERCAPS) & RC_PALETTE))
+				{
+					SelectPalette(baseDC.GetSafeHdc(), m_hPal, FALSE);
+					baseDC.RealizePalette();
+					baseDC.SetStretchBltMode(HALFTONE);
+					SelectPalette(m_BkDC.GetSafeHdc(), m_hPal, FALSE);
+					m_BkDC.RealizePalette();
+				}
+				m_BkDC.SetStretchBltMode(HALFTONE);
+				SetBrushOrgEx(m_BkDC, 0, 0, NULL);
+				m_bBkImage = srcBitmap.BitBlt(baseDC.GetSafeHdc(), 0, 0, SRCCOPY)
+					&& m_BkDC.StretchBlt(0, 0, w, h, &baseDC, 0, 0, orgw, orgh, SRCCOPY);
+			}
 		}
 
-		m_BkBitmap.DeleteObject();
-		m_BkDC.DeleteDC();
-		m_BkBitmap.CreateCompatibleBitmap(pWndDC, w, h);
-		m_BkDC.CreateCompatibleDC(pWndDC);
-		if(m_hPal && baseDC.GetDeviceCaps(RASTERCAPS) & RC_PALETTE)
+		// Some display drivers cannot create large compatible bitmaps.
+		if (!m_bBkImage && CreateBackgroundSurface(m_BkDC, m_BkBitmap, pWndDC, w, h, TRUE))
 		{
-			SelectPalette( m_BkDC.GetSafeHdc(), m_hPal, FALSE );
-			m_BkDC.RealizePalette();
+			BITMAPINFO info = {};
+			info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+			info.bmiHeader.biWidth = orgw;
+			info.bmiHeader.biHeight = -orgh;
+			info.bmiHeader.biPlanes = 1;
+			info.bmiHeader.biBitCount = 32;
+			info.bmiHeader.biCompression = BI_RGB;
 			m_BkDC.SetStretchBltMode(HALFTONE);
+			SetBrushOrgEx(m_BkDC, 0, 0, NULL);
+			int lines = ::StretchDIBits(m_BkDC, 0, 0, w, h, 0, 0, orgw, orgh,
+				srcBitmap.GetBits(), &info, DIB_RGB_COLORS, SRCCOPY);
+			m_bBkImage = (lines > 0);
 		}
-
-		ReleaseDC(pWndDC);
-
-		baseDC.SelectObject(&baseBitmap);
-		m_BkDC.SelectObject(&m_BkBitmap);
-
-		srcBitmap.BitBlt(baseDC.GetSafeHdc(), 0, 0, SRCCOPY);
 		srcBitmap.Destroy();
-
-		m_BkDC.SetStretchBltMode(HALFTONE);
-		SetBrushOrgEx(m_BkDC, 0, 0, NULL);
-		m_BkDC.StretchBlt(0, 0, w, h, &baseDC, 0, 0, orgw, orgh, SRCCOPY);
-
-		baseBitmap.DeleteObject();
-		baseDC.DeleteDC();
-
-		m_BrushDlg.DeleteObject();
-		m_BrushDlg.CreatePatternBrush(&m_BkBitmap);
-
-		return;
+		if (m_bBkImage)
+		{
+			ReleaseDC(pWndDC);
+			m_BrushDlg.DeleteObject();
+			m_BrushDlg.CreatePatternBrush(&m_BkBitmap);
+			return;
+		}
 	}
-	else if (m_bHighContrast)
+
+	m_BrushDlg.DeleteObject();
+	if (m_bHighContrast)
 	{
-		m_BrushDlg.DeleteObject();
 		m_BrushDlg.CreateSolidBrush(RGB(0, 0, 0));
 	}
 	else
 	{
-		CBitmap	baseBitmap;
-		CDC		baseDC;
-		CDC* pWndDC = GetDC();
-
 		CRect rect;
 		GetClientRect(&rect);
 		int w = rect.Width();
 		int h = rect.Height();
 
-		m_BkBitmap.DeleteObject();
-		m_BkBitmap.CreateCompatibleBitmap(pWndDC, w, h);
-		m_BkDC.DeleteDC();
-		m_BkDC.CreateCompatibleDC(pWndDC);
-		m_BkDC.SelectObject(&m_BkBitmap);
-
-		m_BrushDlg.DeleteObject();
 		COLORREF bkColor;
 
 		if (m_Background != 0xFFFFFFFF)
@@ -372,10 +386,13 @@ void CDialogFx::UpdateBackground(BOOL resize, BOOL bDarkMode)
 		}
 		m_BrushDlg.CreateSolidBrush(bkColor);
 
-		m_BkDC.FillRect(&rect, &m_BrushDlg);
-
-		ReleaseDC(pWndDC);
+		if (CreateBackgroundSurface(m_BkDC, m_BkBitmap, pWndDC, w, h, FALSE)
+			|| CreateBackgroundSurface(m_BkDC, m_BkBitmap, pWndDC, w, h, TRUE))
+		{
+			m_BkDC.FillRect(&rect, &m_BrushDlg);
+		}
 	}
+	ReleaseDC(pWndDC);
 }
 
 void CDialogFx::SetWindowTitle(CString title)
@@ -620,6 +637,8 @@ void CDialogFx::OnTimer(UINT_PTR nIDEvent)
 		KillTimer(TimerUpdateDialogSizeSettingChange);
 		UpdateDialogSize();
 		break;
+	default:
+		break;
 	}
 }
 
@@ -640,6 +659,12 @@ BOOL CDialogFx::OnEraseBkgnd(CDC* pDC)
 	CRect rect;
 	GetClientRect(&rect);
 		
+	if (!m_BkDC.GetSafeHdc())
+	{
+		if (!m_BrushDlg.GetSafeHandle()) { return CDialog::OnEraseBkgnd(pDC); }
+		pDC->FillRect(&rect, &m_BrushDlg);
+		return TRUE;
+	}
 	return pDC->StretchBlt(0, 0, rect.Width(), rect.Height(), &m_BkDC, 0, 0, rect.Width(), rect.Height(), SRCCOPY);
 }
 

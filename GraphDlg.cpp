@@ -396,6 +396,26 @@ void CGraphDlg::InitDialogComplete()
 	}
 }
 
+// Flot inserts labels as HTML. Keep the text safe in both HTML and JSON.
+static CString EncodeGraphLabel(const CString& text)
+{
+	CString label;
+	for (int i = 0; i < text.GetLength(); i++)
+	{
+		const TCHAR ch = text[i];
+		if (ch < 0x20 || ch == 0x2028 || ch == 0x2029 || ch == _T('\\') ||
+			ch == _T('"') || ch == _T('\'') || ch == _T('&') || ch == _T('<') || ch == _T('>'))
+		{
+			label.AppendFormat(_T("&#%u;"), (unsigned int)ch);
+		}
+		else
+		{
+			label += ch;
+		}
+	}
+	return label;
+}
+
 void CGraphDlg::InitVars(int defaultDisk)
 {
 	TCHAR str[256];
@@ -440,8 +460,7 @@ void CGraphDlg::InitVars(int defaultDisk)
 		cstr.Format(_T("%d"), i);
 		GetPrivateProfileStringFx(_T("MODEL"), cstr, _T(""), str, 256, m_SmartDir + EXCHANGE_INI);
 		m_Model[i] = str;
-		m_ModelEscape[i] = str;
-		m_ModelEscape[i].Replace(_T("\""), _T("\\\""));
+		m_ModelEscape[i] = EncodeGraphLabel(m_Model[i]);
 		GetPrivateProfileStringFx(_T("SERIAL"), cstr, _T(""), str, 256, m_SmartDir + EXCHANGE_INI);
 		m_Serial[i] = str;
 		GetPrivateProfileStringFx(_T("DRIVE"), cstr, _T(""), str, 256, m_SmartDir + EXCHANGE_INI);
@@ -1130,25 +1149,18 @@ BOOL CGraphDlg::UpdateGraph()
 			cstr.Format(_T("[%I64d, %d]"), (ULONGLONG)(time(&dateTime) - (time_t)m_TimeZoneInformation.Bias * 60) * 1000, value);
 		}
 		values += cstr;
-/*		cstr.Format(_T("{label: \"(%d) %s\", data:[%s]}, "),
-			i + 1, m_Model[i],
-			values);
-*/
 		if(m_Drive[i].IsEmpty())
 		{
-			cstr.Format(_T("{label: \"(%d) %s\", color: \"rgb(%d, %d, %d)\", data:[%s]}, "),
+			cstr.Format(_T("{\"label\": \"(%d) %s\", \"color\": \"rgb(%d, %d, %d)\", \"data\":[%s]}, "),
 				i + 1, m_ModelEscape[i].GetString(),
 				GetRValue(m_LineColor[i]), GetGValue(m_LineColor[i]), GetBValue(m_LineColor[i]), values.GetString());
 		}
 		else
 		{
-			cstr.Format(_T("{label: \"(%d) %s [%s]\", color: \"rgb(%d, %d, %d)\", data:[%s]}, "),
-				i + 1, m_ModelEscape[i].GetString(), m_Drive[i].GetString(),
+			cstr.Format(_T("{\"label\": \"(%d) %s [%s]\", \"color\": \"rgb(%d, %d, %d)\", \"data\":[%s]}, "),
+				i + 1, m_ModelEscape[i].GetString(), EncodeGraphLabel(m_Drive[i]).GetString(),
 				GetRValue(m_LineColor[i]), GetGValue(m_LineColor[i]), GetBValue(m_LineColor[i]), values.GetString());
 		}
-
-	//	cstr.Format(_T("{label: \"%s\", color: \"rgb(%d, %d, %d)\", data:[%s]}, "),
-	//		m_Ata->vars[i].Model, rand() % 256, rand() % 256, rand() % 256, values);
 		arg += cstr;
 	}
 
@@ -1164,8 +1176,8 @@ BOOL CGraphDlg::UpdateGraph()
 		threshold = _tstoi(str);
 		if(threshold >= 0)
 		{
-			cstr.Format(_T("{label: \"%s\", color: \"rgb(%d, %d, %d)\", data:["),
-				i18n(_T("Dialog"), _T("LIST_THRESHOLD"), m_bSmartEnglish).GetString(),
+			cstr.Format(_T("{\"label\": \"%s\", \"color\": \"rgb(%d, %d, %d)\", \"data\":["),
+				EncodeGraphLabel(i18n(_T("Dialog"), _T("LIST_THRESHOLD"), m_bSmartEnglish)).GetString(),
 				GetRValue(m_LineColor[CAtaSmart::MAX_DISK]),
 				GetGValue(m_LineColor[CAtaSmart::MAX_DISK]),
 				GetBValue(m_LineColor[CAtaSmart::MAX_DISK])
