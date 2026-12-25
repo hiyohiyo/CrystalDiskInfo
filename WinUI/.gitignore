@@ -1,0 +1,4 @@
+packages/
+DiskInfoWinUI/Generated Files/
+DiskInfoWinUI/XamlMetaDataProvider.cpp
+DiskInfoWinUI/XamlMetaDataProvider.idl
